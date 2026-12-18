@@ -95,6 +95,9 @@ public sealed class CookingAuthoringService(
             return messages;
         }
         if (draft.RecipeId != definitionId) messages.Add(Error("recipe_id_mismatch", "Route and draft recipe IDs must match."));
+        // Older forms can omit this optional field. A full draft is not consent to clear it.
+        if (existing?.Draft.PresentationProfile is not null && draft.PresentationProfile is null)
+            messages.Add(Error("missing_presentation_profile", "Reload the recipe to preserve its presentation profile.", "presentation_profile"));
         messages.AddRange(draft.Validate().Select(message => Error("invalid_recipe", message)));
         return messages;
     }

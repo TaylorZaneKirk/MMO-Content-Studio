@@ -12,6 +12,7 @@ var _list: ItemList
 var _search: LineEdit
 var _definition_id: LineEdit
 var _state: Label
+var _profile: Label
 var _changes: VBoxContainer
 var _validation: VBoxContainer
 var _operation: OptionButton
@@ -75,6 +76,7 @@ func _build_ui() -> void:
 	_fields["success_high"] = _number("Success threshold at level 99 (0–256)", 0, 256, 1)
 	_fields["burnt_output_item_id"] = _text_field("Burnt output item ID (blank: none)", _form)
 	_fields["operation"] = _text_field("Operation: cook / pick_wheat / mill / mix / shape / fill", _form)
+	_profile = _label(_form, "")
 	_fields["duration_ms"] = _number("Duration (milliseconds)", 600, 60000, 600)
 	_label(_form, "Returned containers / additional outputs")
 	_outputs = VBoxContainer.new()
@@ -179,6 +181,7 @@ func _on_definition(payload: Dictionary) -> void:
 	_definition_id.editable = payload.get("updated_at_utc") == null
 	_state.text = str(payload.get("publication_state", "Draft"))
 	var draft: Dictionary = payload.get("draft", {}).duplicate(true)
+	_profile.text = "Presentation profile: " + (str(draft.presentation_profile) if draft.get("presentation_profile") != null else "None")
 	if not draft.has("operation"): draft["operation"] = "cook"
 	if not draft.has("duration_ms"): draft["duration_ms"] = 2400
 	for key: String in _fields:
@@ -201,12 +204,18 @@ func _draft() -> Dictionary:
 	for row: Node in _outputs.get_children():
 		outputs.append({"item_id": row.get_child(0).text.strip_edges(), "quantity": int(row.get_child(1).value)})
 	var burnt: String = _fields["burnt_output_item_id"].text.strip_edges()
-	return {"recipe_id": _definition_id.text.strip_edges(), "ingredients": inputs,
+	var draft := {"recipe_id": _definition_id.text.strip_edges(), "ingredients": inputs,
 		"output_item_id": _fields["output_item_id"].text.strip_edges(), "output_quantity": int(_fields["output_quantity"].value),
 		"required_cooking_level": int(_fields["required_cooking_level"].value), "xp": int(_fields["xp"].value),
 		"success_low": int(_fields["success_low"].value), "success_high": int(_fields["success_high"].value),
 		"burnt_output_item_id": null if burnt.is_empty() else burnt,
 		"operation": _fields["operation"].text.strip_edges(), "duration_ms": int(_fields["duration_ms"].value), "additional_outputs": outputs}
+	var original: Dictionary = _current.draft
+	if original.get("presentation_profile") != null:
+		draft["presentation_profile"] = original.presentation_profile
+	if outputs.is_empty() and original.has("additional_outputs") and original.additional_outputs == null:
+		draft["additional_outputs"] = null
+	return draft
 
 
 func _panel(width: float = 0) -> VBoxContainer:

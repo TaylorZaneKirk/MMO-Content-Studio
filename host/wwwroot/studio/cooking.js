@@ -117,7 +117,7 @@ function newRecipe() {
     if (!mayReplace()) return;
     state.loadRevision++; state.definition = null; state.id = ''; state.version = null; state.base = null;
     state.uncertain = false; state.remote = undefined;
-    state.draft = { recipe_id: '', ingredients: [], output_item_id: '', output_quantity: 1, required_cooking_level: 1, xp: 1, success_low: 128, success_high: 256, burnt_output_item_id: null };
+    state.draft = { recipe_id: '', ingredients: [], output_item_id: '', output_quantity: 1, required_cooking_level: 1, xp: 1, success_low: 128, success_high: 256, burnt_output_item_id: null, additional_outputs: [] };
     $('operation').value = 'save_draft'; $('reconcile').hidden = true; render(); location.hash = 'detail';
     notice('Choose a stable Recipe ID, then choose inputs and output. Preview before saving.');
 }
@@ -169,12 +169,13 @@ function render() {
     $('recipe-state').textContent = state.definition?.publication_state?.toUpperCase() || 'NEW RECIPE';
     $('recipe-meta').textContent = state.definition ? `${state.id} · Updated ${state.version}` : 'Unsaved recipe';
     const d = state.draft;
-    d.operation ??= 'cook'; d.duration_ms ??= 2400; d.additional_outputs ??= [];
+    d.operation ??= 'cook'; d.duration_ms ??= 2400;
     const basics = section('Recipe details', true, 'Each successful recipe completion consumes the ordered inputs and grants the output and XP below. This workspace authors facts; it does not change gameplay rules.');
     const basicFields = grid(basics);
     const idInput = field(basicFields, state, 'id', 'Recipe ID', { readonly: !!state.definition, path: 'definition_id', required: true, hint: 'Stable lowercase ID, such as apple_pie.' });
     idInput.addEventListener('input', () => { if (!state.definition) { d.recipe_id = state.id; changed(); } });
     field(basicFields, d, 'operation', 'Operation (cook / pick_wheat / mill / mix / shape / fill)');
+    field(basicFields, d, 'presentation_profile', 'Presentation profile (read only)', { readonly: true });
     field(basicFields, d, 'duration_ms', 'Duration in milliseconds (600 ms ticks)', {integer:true, min:600, max:60000});
     const inputs = section('Ordered inputs', true, 'Inputs are consumed in this authored order. Use one row per item with a positive quantity; duplicate items are invalid.');
     d.ingredients.forEach((row, index) => {
@@ -197,13 +198,13 @@ function render() {
     field(outputFields, d, 'success_low', 'Success threshold at level 1', { integer:true, min:0, max:256 });
     field(outputFields, d, 'success_high', 'Success threshold at level 99', { integer:true, min:0, max:256 });
     const extras = section('Returned containers / additional outputs', true, 'Every output must fit after all inputs are removed. No partial exchange.');
-    d.additional_outputs.forEach((row,index) => {
+    d.additional_outputs?.forEach((row,index) => {
         const box = element('div', null, 'repeat-row');
         reference(box,row,'item_id','Returned item','items',`additional_outputs.${index}.item_id`);
         field(box,row,'quantity','Quantity',{integer:true,min:1,path:`additional_outputs.${index}.quantity`});
         box.append(button('Remove',()=>{d.additional_outputs.splice(index,1);render();}));extras.append(box);
     });
-    extras.append(button('+ Additional output',()=>{d.additional_outputs.push({item_id:'',quantity:1});render();}));
+    extras.append(button('+ Additional output',()=>{(d.additional_outputs ??= []).push({item_id:'',quantity:1});render();}));
     reference(output, d, 'burnt_output_item_id', 'Burnt output (optional)', 'items', 'burnt_output_item_id', true);
     for (const node of document.querySelectorAll('.section')) if (opened.has(node.dataset.title)) node.open = true;
     changed();

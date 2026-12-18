@@ -19,8 +19,13 @@ public sealed record CookingRecipe(
     [property: JsonPropertyName("burnt_output_item_id")] string? BurntOutputItemId = null,
     [property: JsonPropertyName("operation")] string Operation = "cook",
     [property: JsonPropertyName("duration_ms")] int DurationMs = 2400,
-    [property: JsonPropertyName("additional_outputs")] IReadOnlyList<CookingIngredient>? AdditionalOutputs = null)
+    [property: JsonPropertyName("additional_outputs")] IReadOnlyList<CookingIngredient>? AdditionalOutputs = null,
+    [property: JsonPropertyName("presentation_profile"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    string? PresentationProfile = null)
 {
+    public const string StoveSkilletProfile = "stove_skillet";
+    public const string StoveBakingProfile = "stove_baking";
+
     public IReadOnlyList<string> Validate(IReadOnlySet<string>? items = null)
     {
         var errors = new List<string>();
@@ -48,6 +53,8 @@ public sealed record CookingRecipe(
         if (OutputQuantity <= 0) errors.Add("Output quantity must be positive.");
         if (RequiredCookingLevel is < 1 or > 99) errors.Add("Cooking level must be 1–99.");
         if (Operation is not ("cook" or "pick_wheat" or "mill" or "mix" or "shape" or "fill")) errors.Add("Unknown Cooking operation.");
+        if (PresentationProfile is not null && (Operation != "cook" || PresentationProfile is not (StoveBakingProfile or StoveSkilletProfile)))
+            errors.Add("Cooking presentation_profile must be stove_baking or stove_skillet on a stove recipe.");
         if (DurationMs is < 600 or > 60000 || DurationMs % 600 != 0) errors.Add("Duration must be whole 600 ms ticks, at most one minute.");
         if (Operation == "cook" && DurationMs != 2400) errors.Add("Stove Cooking uses 2400 ms.");
         if (Operation == "cook" && Xp <= 0) errors.Add("Success XP must be positive.");
