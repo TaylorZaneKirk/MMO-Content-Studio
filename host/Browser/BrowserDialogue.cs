@@ -94,10 +94,9 @@ public static class BrowserDialogue
         foreach (var node in nodes)
         {
             if (node is null || node.Choices is null) return Error("invalid_request", "Complete nodes and choice arrays are required.");
-            var normalized = DialogueDomainRules.NormalizeNode(node);
-            if (node.Choices.Count > 0 && normalized.Choices.Count == 0
-                || !string.IsNullOrWhiteSpace(node.NextNodeId) && normalized.NextNodeId is null
-                || !node.Dismissible && normalized.Dismissible)
+            if (DialogueDefinitionValidator.ValidateNodeLinks(node) is { } error)
+                return Json(new { success = false, errors = new[] { error with { Code = "dialogue_fields_would_be_removed" } } }, 400);
+            if (!node.Dismissible && DialogueDomainRules.NormalizeNode(node).Dismissible)
                 return Error("dialogue_fields_would_be_removed", $"Node '{node.NodeId}' has fields incompatible with its type. Explicitly remove choices or next target, or enable Dismissible for an End node, before continuing.");
         }
         return null;

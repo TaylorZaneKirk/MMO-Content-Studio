@@ -208,19 +208,7 @@ func _preview() -> void:
 		return
 	var draft: Dictionary = {}
 	for key: String in _fields:
-		var value: String = _fields[key].text.strip_edges()
-		if key in ["saw_item_id", "hammer_item_id", "log_item_id", "plank_item_id", "nails_item_id", "chair_item_id", "station_definition_id", "east_texture_path", "west_texture_path"]:
-			draft[key] = value
-		elif key in ["occupies_furniture_space", "blocks_movement"]:
-			if value.to_lower() not in ["true", "false"]:
-				_status.text = "Enter true or false for " + key
-				return
-			draft[key] = value.to_lower() == "true"
-		elif not value.is_valid_int():
-			_status.text = "Enter a number for " + key
-			return
-		else:
-			draft[key] = int(value)
+		draft[key] = _fields[key].text.strip_edges()
 	draft.sawing = []
 	for row in _sawing_rows.get_children():
 		var facts := {}
@@ -253,7 +241,7 @@ func _preview() -> void:
 					_status.text = "Enter true or false for " + key
 					return
 				facts[key] = value.to_lower() == "true"
-			elif key in ["level", "xp_tenths", "duration_ms", "planks", "nails", "placement_level", "footprint_width_tiles", "footprint_height_tiles"]:
+			elif key in ["level", "xp_tenths", "duration_ms", "placement_level", "footprint_width_tiles", "footprint_height_tiles"]:
 				if not value.is_valid_int():
 					_status.text = "Enter a whole number for " + key
 					return

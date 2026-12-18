@@ -147,18 +147,18 @@ function field(parent, owner, key, label, { integer = false, min = 0, max = 2147
 }
 function referenceInfo(node, kind, id) {
     node.dataset.referenceKind = kind; node.dataset.referenceId = id ?? '';
-    const item = state.options[kind].find(row => (kind === 'items' ? row.item_id : row.definition_id) === id);
+    const item = state.options[kind].find(row => row.item_id === id);
     node.textContent = !id ? 'No reference selected.' : item ? `${item.display_name} · ${item.publication_state}` : `${id} · Missing or unavailable; reference preserved.`;
 }
 function reference(parent, owner, key, label, kind, path = key, nullable = false) {
     const input = field(parent, owner, key, label, { path, required: !nullable, hint: nullable ? 'Blank means no consumable. Existing references are never silently replaced.' : 'Enter a stable ID, or use searchable choices.' });
     const info = element('p', null, 'muted stock-summary'); referenceInfo(info, kind, owner[key]); parent.append(info);
-    const actions = element('div', null, 'row-actions'); actions.append(button('Choose ' + (kind === 'stations' ? 'station' : 'item'), () => {
+    const actions = element('div', null, 'row-actions'); actions.append(button('Choose item', () => {
         state.reference = { owner, key, kind, path, nullable }; $('reference-title').textContent = label; $('reference-search').value = ''; renderPicker(); $('reference-dialog').showModal(); $('reference-search').focus();
     }));
-    const link = element('a', 'Find in ' + (kind === 'stations' ? 'World Objects' : 'Items') + ' ↗', 'reference-link'); link.target = '_blank'; link.rel = 'noopener';
+    const link = element('a', 'Find in Items ↗', 'reference-link'); link.target = '_blank'; link.rel = 'noopener';
     function updateLink() {
-        referenceInfo(info, kind, owner[key]); link.hidden = !owner[key]; link.href = `${kind === 'stations' ? 'world-objects.html' : 'index.html'}?search=${encodeURIComponent(owner[key] || '')}#list`;
+        referenceInfo(info, kind, owner[key]); link.hidden = !owner[key]; link.href = `index.html?search=${encodeURIComponent(owner[key] || '')}#list`;
     }
     input.addEventListener('input', () => { if (nullable && input.value === '') { owner[key] = null; changed(); } updateLink(); });
     updateLink(); actions.append(link); parent.append(actions);
@@ -200,7 +200,7 @@ function renderPicker() {
     const query = $('reference-search').value.trim().toLowerCase();
     const matches = state.options[ref.kind].filter(item => `${item.display_name} ${item.item_id || item.definition_id}`.toLowerCase().includes(query));
     for (const item of matches) {
-        const id = ref.kind === 'items' ? item.item_id : item.definition_id;
+        const id = item.item_id;
         const duplicate = ref.path.startsWith('catches.') && state.draft.catches.some(row => row !== ref.owner && row.item_id === id);
         const choice = button(item.display_name, () => { if (state.pending || state.uncertain) return; ref.owner[ref.key] = id; $('reference-dialog').close(); render(); }); choice.disabled = duplicate;
         choice.append(element('small', `${id} · ${item.publication_state}${duplicate ? ' · Already a catch' : ''}`)); $('reference-results').append(choice);

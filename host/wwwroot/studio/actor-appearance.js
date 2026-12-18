@@ -39,7 +39,7 @@ export class ActorCalibrationEditor {
     payloadFrom(response){const c=response.calibration||{};return{socket_overrides:clone(c.sockets||{}),foreground_overlay_overrides:Object.fromEntries(Object.entries(c.foreground_overlays||{}).filter(([key,v])=>v.source_rect_by_direction&&this.context.rig.foreground_overlays.some(o=>o.overlay_id===key)).map(([key,v])=>[key,clone(v.source_rect_by_direction)]))};}
     adopt(response){this.loadedId=this.id;this.hash=response.catalog_hash;this.metadata=response.calibration;this.exists=response.exists;this.draft=this.payloadFrom(response);this.base=clone(this.draft);this.uncertain=false;this.remote=undefined;this.reviewed=null;this.numericDraft=null;this.numericDirty=false;this.revision++;}
     async load(compare=false){
-        if(this.pending||!this.canInteract()||!this.id)return;
+        if(this.pending||!this.canInteract()||!this.id||(compare&&!this.draft))return;
         if(!compare&&this.isDirty()&&!confirm('Discard local calibration edits and load the selected ID?'))return;
         const requestedId=this.id;this.pending=true;this.render();this.onState();
         try{const response=await this.request(`/actor-appearance/calibrations/${encodeURIComponent(requestedId)}`);
@@ -71,7 +71,7 @@ export class ActorCalibrationEditor {
         this.root.append(el('p','SHARED ACTOR CALIBRATION · FILE SAVE','eyebrow'),el('h3','Sockets & foreground overlays'),el('p',`Rig ${this.context.rig.rig_id} · ${this.context.resource}`,'muted'),el('p','This edits a shared calibration catalog used by every actor referencing its ID. It does not save or publish the actor. Item grip/pose editing remains in desktop Items.'));
         const status=el('p',message);status.dataset.status='';status.setAttribute('role','status');this.root.append(status);
         const identity=el('div',null,'fields'),idInput=this.input(identity,'Calibration ID',this.id,value=>{if(this.isDirty()){this.status('Discard or save the loaded calibration before changing its ID.',true);idInput.value=this.id;return;}this.id=value;this.reviewed=null;this.render();});idInput.disabled=this.isBusy()||!this.canInteract();this.root.append(identity);
-        const actions=el('div',null,'row-actions'),load=btn('Load calibration',()=>this.load()),reload=btn('Reload / compare calibration',()=>this.load(true));load.disabled=this.isBusy()||!this.canInteract();reload.disabled=this.pending||!this.canInteract()||!this.id;actions.append(load,reload);this.root.append(actions);
+        const actions=el('div',null,'row-actions'),load=btn('Load calibration',()=>this.load()),reload=btn('Reload / compare calibration',()=>this.load(true));load.disabled=this.isBusy()||!this.canInteract();reload.disabled=this.pending||!this.canInteract()||!this.id||!this.draft;actions.append(load,reload);this.root.append(actions);
         if(!this.draft){this.root.append(el('p','Load an existing or new ID to edit against an exact catalog hash.'));return;}
         this.root.append(el('p',`${this.isDirty()?'Unsaved calibration':'Calibration unchanged'} · ${this.exists?'Existing':'New'} · catalog ${this.hash.slice(0,12)}…`,'badge'));
         const controls=el('fieldset');controls.disabled=this.pending||this.uncertain||!this.canInteract();const g=el('div',null,'fields');controls.append(g);this.root.append(controls);

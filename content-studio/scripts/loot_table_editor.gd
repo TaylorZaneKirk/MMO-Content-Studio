@@ -7,7 +7,6 @@ const SUPPORT_SCRIPT := preload("res://scripts/authoring_workspace_support.gd")
 var _support: AuthoringWorkspaceSupport = SUPPORT_SCRIPT.new()
 var _client: AuthoringHostClient
 var _current_definition: Dictionary = {}
-var _catalog_rows: Dictionary = {}
 
 var _search_edit: LineEdit
 var _catalog_list: ItemList
@@ -156,7 +155,6 @@ func _connect_client() -> void:
 
 
 func _on_catalog_received(payload: Dictionary) -> void:
-	_catalog_rows.clear()
 	_catalog_list.clear()
 	var items: Variant = payload.get("items", [])
 	if items is not Array:
@@ -166,7 +164,6 @@ func _on_catalog_received(payload: Dictionary) -> void:
 			continue
 		var item := item_variant as Dictionary
 		var id := str(item.get("loot_table_id", ""))
-		_catalog_rows[id] = item
 		_catalog_list.add_item("%s  [%s]" % [
 			str(item.get("display_name", id)),
 			str(item.get("publication_state", "Draft")),

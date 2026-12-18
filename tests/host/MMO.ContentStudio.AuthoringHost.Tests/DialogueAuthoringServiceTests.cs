@@ -69,6 +69,65 @@ public sealed class DialogueAuthoringServiceTests
         Assert.Equal("goodbye", loaded.Value.Nodes.Single(node => node.NodeId == "choice").Choices[0].ChoiceId);
     }
 
+    [Theory]
+    [InlineData(" End ", "end", false, "next_node_id")]
+    [InlineData("end", null, true, "choices")]
+    [InlineData("speaker_text", null, true, "choices")]
+    [InlineData("player_choice", "end", true, "next_node_id")]
+    public async Task SubmittedLinksCannotBeDiscardedUsingATrimmedPreview(
+        string nodeType, string? nextNodeId, bool keepChoices, string field)
+    {
+        var repository = new InMemoryDialogueRepository();
+        repository.Put(Record(DialogueId, "Greeting", "Draft"));
+        var original = repository.Records[DialogueId];
+        var service = CreateService(repository);
+        var ct = TestContext.Current.CancellationToken;
+        var draft = DialogueTestData.ValidDraft(original.UpdatedAtUtc);
+        var choice = draft.Nodes[1];
+        var submitted = choice with
+        {
+            NodeType = nodeType,
+            NextNodeId = nextNodeId,
+            Choices = keepChoices ? choice.Choices : []
+        };
+        var invalid = draft with { Nodes = [draft.Nodes[0], submitted, draft.Nodes[2]] };
+        // The editor explicitly clears incompatible links when the author changes type.
+        var trimmed = submitted with
+        {
+            NextNodeId = null,
+            Choices = nodeType == "player_choice" ? choice.Choices : []
+        };
+        var valid = draft with { Nodes = [draft.Nodes[0], trimmed, draft.Nodes[2]] };
+        var preview = await service.PreviewAsync(DialogueId, ToPreviewRequest(valid, "save_draft"), ct);
+        AssertSucceeded(preview);
+        var signature = preview.Value!.PreviewSignature;
+
+        var rejected = await service.PreviewAsync(DialogueId, ToPreviewRequest(invalid, "save_draft"), ct);
+        var simulation = await service.PreviewPlaythroughAsync(DialogueId,
+            new PreviewDialoguePlaythroughRequest(invalid, null, null, null, false, false, [], null), ct);
+        var save = await service.SaveDraftAsync(DialogueId, ToMutationRequest(invalid, signature), ct);
+        Assert.False(save.Succeeded);
+        Assert.Same(original, repository.Records[DialogueId]);
+        Assert.False(rejected.Succeeded);
+        Assert.False(simulation.Succeeded);
+        foreach (var errors in new[] { rejected.Errors, simulation.Errors, save.Errors })
+        {
+            var error = Assert.Single(errors);
+            Assert.Equal("dialogue_invalid_graph", error.Code);
+            Assert.Equal(field, error.Field);
+            Assert.Contains("'choice'", error.Message);
+        }
+
+        var saved = await service.SaveDraftAsync(DialogueId, ToMutationRequest(valid, signature), ct);
+        AssertSucceeded(saved);
+        var updated = saved.Value!.Dialogue;
+        Assert.True(updated.UpdatedAtUtc > original.UpdatedAtUtc);
+        var node = updated.Nodes.Single(node => node.NodeId == "choice");
+        Assert.Equal(nodeType.Trim().ToLowerInvariant(), node.NodeType);
+        Assert.Null(node.NextNodeId);
+        Assert.Equal(trimmed.Choices.Select(item => item.TargetNodeId), node.Choices.Select(item => item.TargetNodeId));
+    }
+
     [Fact]
     public async Task NewSaveExistingSaveAndChildOnlyEditAdvanceRootTimestamp()
     {

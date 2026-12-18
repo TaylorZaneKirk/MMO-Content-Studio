@@ -19,7 +19,7 @@ public sealed class LootTableExpectedValueCalculator
             return Empty(false, validationMessages ?? []);
         }
 
-        var accumulator = new EvAccumulator(itemLookup);
+        var accumulator = new EvAccumulator();
         EvaluateTable(
             rootLootTableId,
             tableLookup,
@@ -379,16 +379,10 @@ public sealed class LootTableExpectedValueCalculator
 
     private sealed class EvAccumulator
     {
-        private readonly IReadOnlyDictionary<string, LootItemRecord> _items;
         private readonly Dictionary<string, ItemAccumulator> _itemTotals = new(StringComparer.Ordinal);
         private readonly Dictionary<string, ExactRational> _sectionTotals = new(StringComparer.Ordinal);
         private readonly List<LootExpectedPathContribution> _paths = [];
         private ExactRational _noDropProbability = ExactRational.Zero;
-
-        public EvAccumulator(IReadOnlyDictionary<string, LootItemRecord> items)
-        {
-            _items = items;
-        }
 
         public void AddNoDrop(ExactRational probability) => _noDropProbability += probability;
 

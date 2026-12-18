@@ -1376,17 +1376,6 @@ func _add_condition_row(parent: VBoxContainer, condition: Dictionary, owner_kind
 			_add_condition_status_field(grid, _condition_string_value(condition, "quest_status", "status", "active"), owner_kind, owner_index, choice_index, condition_index)
 
 
-func _add_condition_text_field(grid: GridContainer, label_text: String, value: String, placeholder: String, callback: Callable) -> void:
-	grid.add_child(_label(label_text))
-	var field := LineEdit.new()
-	field.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	field.placeholder_text = placeholder
-	field.text = value
-	field.editable = _form_editable
-	field.text_changed.connect(callback)
-	grid.add_child(field)
-
-
 func _add_condition_quest_field(grid: GridContainer, selected: String, owner_kind: String, owner_index: int, choice_index: int, condition_index: int) -> void:
 	grid.add_child(_label("Quest"))
 	var quest := OptionButton.new()
@@ -1626,14 +1615,6 @@ func _on_condition_type_selected(_selected_index: int, owner_kind: String, owner
 	_on_form_changed()
 
 
-func _on_condition_quest_id_changed(value: String, owner_kind: String, owner_index: int, choice_index: int, condition_index: int) -> void:
-	var condition := _condition_at(owner_kind, owner_index, choice_index, condition_index)
-	if condition.is_empty():
-		return
-	condition["quest_id"] = value.strip_edges()
-	_on_form_changed()
-
-
 func _on_condition_quest_selected(_selected_index: int, owner_kind: String, owner_index: int, choice_index: int, condition_index: int, control: OptionButton) -> void:
 	var condition := _condition_at(owner_kind, owner_index, choice_index, condition_index)
 	if condition.is_empty():
@@ -1647,29 +1628,12 @@ func _on_condition_quest_selected(_selected_index: int, owner_kind: String, owne
 	_on_form_changed()
 
 
-func _on_condition_step_id_changed(value: String, owner_kind: String, owner_index: int, choice_index: int, condition_index: int) -> void:
-	var condition := _condition_at(owner_kind, owner_index, choice_index, condition_index)
-	if condition.is_empty():
-		return
-	condition["quest_step_id"] = value.strip_edges()
-	condition["step_id"] = condition["quest_step_id"]
-	_on_form_changed()
-
-
 func _on_condition_step_selected(_selected_index: int, owner_kind: String, owner_index: int, choice_index: int, condition_index: int, control: OptionButton) -> void:
 	var condition := _condition_at(owner_kind, owner_index, choice_index, condition_index)
 	if condition.is_empty():
 		return
 	condition["quest_step_id"] = _selected_metadata(control)
 	condition["step_id"] = condition["quest_step_id"]
-	_on_form_changed()
-
-
-func _on_condition_item_id_changed(value: String, owner_kind: String, owner_index: int, choice_index: int, condition_index: int) -> void:
-	var condition := _condition_at(owner_kind, owner_index, choice_index, condition_index)
-	if condition.is_empty():
-		return
-	condition["item_id"] = value.strip_edges()
 	_on_form_changed()
 
 

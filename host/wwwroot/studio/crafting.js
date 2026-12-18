@@ -20,8 +20,7 @@ for(const [key,label] of fields){
     row.style.margin='12px 0';
     const input=document.createElement('input');
     input.id=key;
-    input.type=(["saw_item_id", "hammer_item_id", "log_item_id", "plank_item_id", "nails_item_id", "chair_item_id", "station_definition_id", "east_texture_path", "west_texture_path", "occupies_furniture_space", "blocks_movement"]).includes(key)?'text':'number';
-    input.step=key.endsWith('_percent')?'any':'1';
+    input.type='text';
     input.addEventListener('input',invalidate);
     row.append(input);
     $('fields').append(row);
@@ -275,12 +274,7 @@ $('preview').onclick=async()=>{
     try{
         const draft={
         };
-        for(const [key]of fields){
-            const value=$(key).value;
-            if (["saw_item_id", "hammer_item_id", "log_item_id", "plank_item_id", "nails_item_id", "chair_item_id", "station_definition_id", "east_texture_path", "west_texture_path"].includes(key)) draft[key]=value.trim();
-            else if (["occupies_furniture_space", "blocks_movement"].includes(key)) { if(!["true","false"].includes(value.toLowerCase()))throw new Error("Enter true or false for "+key); draft[key]=value.toLowerCase()==="true"; }
-            else { if(!/^\d+$/.test(value))throw new Error("Enter a whole number for "+key);draft[key]=Number(value); }
-        }
+        for(const [key]of fields)draft[key]=$(key).value.trim();
         draft.sawing=sawingDraft();
         draft.bows=bowsDraft();
         draft.furniture=furnitureDraft();

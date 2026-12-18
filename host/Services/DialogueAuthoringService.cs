@@ -126,6 +126,11 @@ public sealed class DialogueAuthoringService
                 return AuthoringOperationResult<DialoguePreviewResponse>.Failure(DialogueNotFound(stableId));
             }
 
+            if (ValidateSubmittedLinks(request.Nodes) is { } linkError)
+            {
+                return AuthoringOperationResult<DialoguePreviewResponse>.Failure(linkError);
+            }
+
             var requested = Normalize(request);
             var effective = operation == "save_draft" ? requested : FromRecord(existing!);
             var validation = _validator.Validate(
@@ -188,6 +193,11 @@ public sealed class DialogueAuthoringService
         try
         {
             var stableId = DialogueDomainRules.NormalizeStableId(dialogueDefinitionId);
+            if (request.Draft is not null && ValidateSubmittedLinks(request.Draft.Nodes) is { } linkError)
+            {
+                return AuthoringOperationResult<DialoguePlaythroughResponse>.Failure(linkError);
+            }
+
             var draft = request.Draft is not null
                 ? DialogueDomainRules.NormalizeDraft(request.Draft)
                 : await LoadDraftAsync(stableId, cancellationToken);
@@ -219,6 +229,11 @@ public sealed class DialogueAuthoringService
         {
             var stableId = DialogueDomainRules.NormalizeStableId(dialogueDefinitionId);
             var existing = await _repository.LoadAsync(stableId, cancellationToken);
+            if (ValidateSubmittedLinks(request.Nodes) is { } linkError)
+            {
+                return AuthoringOperationResult<DialogueMutationResponse>.Failure(linkError);
+            }
+
             var draft = Normalize(request);
             if (!IsMatchingPreview(
                     stableId,
@@ -335,6 +350,18 @@ public sealed class DialogueAuthoringService
         {
             return DatabaseFailure<DialogueDeleteResponse>(exception);
         }
+    }
+
+    private static ApiError? ValidateSubmittedLinks(IReadOnlyList<DialogueNode> nodes)
+    {
+        foreach (var node in nodes)
+        {
+            if (DialogueDefinitionValidator.ValidateNodeLinks(node) is { } error)
+            {
+                return error;
+            }
+        }
+        return null;
     }
 
     public static DialogueDraft Normalize(PreviewDialogueRequest request) =>

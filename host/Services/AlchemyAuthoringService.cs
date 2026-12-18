@@ -3,7 +3,6 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
-using System.Text.RegularExpressions;
 using MMO.ContentStudio.AuthoringHost.Contracts;
 using MMO.ContentStudio.AuthoringHost.Persistence;
 using Npgsql;
@@ -99,7 +98,6 @@ public sealed class AlchemyAuthoringService(
         return messages;
     }
 
-    private static bool StableId(string? value) => value is not null && Regex.IsMatch(value, "^[a-z][a-z0-9_]*$");
     private static ApiError Error(string code, string message, string? field = null) => new(code, message, ValidationSeverity.Error, field);
     private static string Signature(string definitionId, string operation, AlchemyRequest request) =>
         Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new

@@ -528,7 +528,7 @@ func _on_mob_options_received(payload: Dictionary) -> void:
 	_game_client_assets_root = str(visual_assets.get("game_assets_root", _game_client_assets_root))
 	_apply_options()
 	_set_form_enabled(not _current_mob.is_empty() or _is_new)
-	if _current_mob.is_empty() and not _is_new:
+	if _visual_mode.item_count > 0 and _current_mob.is_empty() and not _is_new:
 		_status.text = "Mob schema ready. Load or create a mob definition."
 
 
@@ -1075,13 +1075,16 @@ func _apply_actor_appearance_options() -> void:
 		for key in human_assets.get(slot, []):
 			control.add_item(str(key))
 			control.set_item_metadata(control.item_count - 1, str(key))
-	_fill_authoring_options(_visual_mode, appearance.get("visual_modes", []) as Array)
+	var modes: Variant = appearance.get("visual_modes")
+	_fill_authoring_options(_visual_mode, modes if modes is Array else [])
+	_select_option(_visual_mode, "flat_sprite")
+	if _selected_metadata(_visual_mode) != "flat_sprite":
+		_visual_mode.clear()
+		_rebuild_rigged_controls()
+		_status.text = "Actor visual modes unavailable. The host must supply Flat Sprite."
+		return
 	_visual_mode.add_item("Layered human")
 	_visual_mode.set_item_metadata(_visual_mode.item_count - 1, "layered_humanoid")
-	if _visual_mode.item_count == 0:
-		_visual_mode.add_item("Flat Sprite")
-		_visual_mode.set_item_metadata(0, "flat_sprite")
-	_select_option(_visual_mode, "flat_sprite")
 	if not bool(appearance.get("rigs_available", not (appearance.get("rigs", []) as Array).is_empty())):
 		_status.text = "Rig catalog unavailable: %s" % str(appearance.get("rig_message", appearance.get("message", "The actor rig catalog could not be loaded.")))
 	elif not bool(appearance.get("calibrations_available", true)):

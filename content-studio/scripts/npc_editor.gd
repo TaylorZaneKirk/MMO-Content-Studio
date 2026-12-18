@@ -525,7 +525,7 @@ func _on_npc_options_received(payload: Dictionary) -> void:
 		_game_client_assets_root = options_root
 	_apply_options()
 	_set_form_enabled(not _current_npc.is_empty() or _is_new)
-	if _current_npc.is_empty() and not _is_new:
+	if _visual_mode.item_count > 0 and _current_npc.is_empty() and not _is_new:
 		_status.text = "NPC schema ready. Load or create an NPC definition."
 
 
@@ -943,13 +943,16 @@ func _apply_actor_appearance_options() -> void:
 	if _visual_mode == null:
 		return
 	var appearance := _options.get("actor_appearance", {}) as Dictionary
-	_fill_authoring_options(_visual_mode, appearance.get("visual_modes", []) as Array)
+	var modes: Variant = appearance.get("visual_modes")
+	_fill_authoring_options(_visual_mode, modes if modes is Array else [])
+	_select_option(_visual_mode, "flat_sprite")
+	if _selected_metadata(_visual_mode) != "flat_sprite":
+		_visual_mode.clear()
+		_rebuild_rigged_controls()
+		_status.text = "Actor visual modes unavailable. The host must supply Flat Sprite."
+		return
 	_visual_mode.add_item("Layered human")
 	_visual_mode.set_item_metadata(_visual_mode.item_count - 1, "layered_humanoid")
-	if _visual_mode.item_count == 0:
-		_visual_mode.add_item("Flat Sprite")
-		_visual_mode.set_item_metadata(0, "flat_sprite")
-	_select_option(_visual_mode, "flat_sprite")
 	if not bool(appearance.get("rigs_available", not (appearance.get("rigs", []) as Array).is_empty())):
 		_status.text = "Rig catalog unavailable: %s" % str(appearance.get("rig_message", appearance.get("message", "The actor rig catalog could not be loaded.")))
 	elif not bool(appearance.get("calibrations_available", true)):

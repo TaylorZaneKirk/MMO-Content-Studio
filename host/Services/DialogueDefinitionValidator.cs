@@ -305,6 +305,35 @@ public sealed class DialogueDefinitionValidator
         }
     }
 
+    // Check submitted links before NormalizeNode removes fields incompatible with the type.
+    public static ApiError? ValidateNodeLinks(DialogueNode node)
+    {
+        var hasNext = !string.IsNullOrWhiteSpace(node.NextNodeId);
+        switch (DialogueDomainRules.NormalizeNodeType(node.NodeType))
+        {
+            case DialogueAuthoringRegistry.SpeakerTextNodeType when node.Choices.Count > 0:
+                return new ApiError(
+                    "dialogue_invalid_graph",
+                    $"Speaker text node '{node.NodeId}' cannot own choices.",
+                    ValidationSeverity.Error,
+                    "choices");
+            case DialogueAuthoringRegistry.PlayerChoiceNodeType when hasNext:
+                return new ApiError(
+                    "dialogue_invalid_graph",
+                    $"Player choice node '{node.NodeId}' must transition through choices, not next_node_id.",
+                    ValidationSeverity.Error,
+                    "next_node_id");
+            case DialogueAuthoringRegistry.EndNodeType when hasNext || node.Choices.Count > 0:
+                return new ApiError(
+                    "dialogue_invalid_graph",
+                    $"End node '{node.NodeId}' cannot have outgoing transitions. Clear next_node_id and choices.",
+                    ValidationSeverity.Error,
+                    hasNext ? "next_node_id" : "choices");
+            default:
+                return null;
+        }
+    }
+
     public static void ValidateNodeSemantics(
         DialogueDraft draft,
         ICollection<ApiError> messages,
@@ -312,6 +341,11 @@ public sealed class DialogueDefinitionValidator
     {
         foreach (var node in draft.Nodes)
         {
+            if (ValidateNodeLinks(node) is { } error)
+            {
+                messages.Add(error);
+            }
+
             switch (node.NodeType)
             {
                 case DialogueAuthoringRegistry.SpeakerTextNodeType:
@@ -331,24 +365,8 @@ public sealed class DialogueDefinitionValidator
                             ValidationSeverity.Error,
                             "speaker"));
                     }
-                    if (node.Choices.Count > 0)
-                    {
-                        messages.Add(new ApiError(
-                            "dialogue_invalid_graph",
-                            $"Speaker text node '{node.NodeId}' cannot own choices.",
-                            ValidationSeverity.Error,
-                            "choices"));
-                    }
                     break;
                 case DialogueAuthoringRegistry.PlayerChoiceNodeType:
-                    if (node.NextNodeId is not null)
-                    {
-                        messages.Add(new ApiError(
-                            "dialogue_invalid_graph",
-                            $"Player choice node '{node.NodeId}' must transition through choices, not next_node_id.",
-                            ValidationSeverity.Error,
-                            "next_node_id"));
-                    }
                     if (forPublication && node.Choices.Count == 0)
                     {
                         messages.Add(new ApiError(
@@ -356,16 +374,6 @@ public sealed class DialogueDefinitionValidator
                             $"Player choice node '{node.NodeId}' needs at least one choice before publication.",
                             ValidationSeverity.Error,
                             "choices"));
-                    }
-                    break;
-                case DialogueAuthoringRegistry.EndNodeType:
-                    if (node.NextNodeId is not null || node.Choices.Count > 0)
-                    {
-                        messages.Add(new ApiError(
-                            "dialogue_invalid_graph",
-                            $"End node '{node.NodeId}' cannot have outgoing transitions.",
-                            ValidationSeverity.Error,
-                            "next_node_id"));
                     }
                     break;
             }
