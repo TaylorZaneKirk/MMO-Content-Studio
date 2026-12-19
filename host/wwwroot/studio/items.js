@@ -3,7 +3,7 @@ import { createRequest, installNavigation } from './studio-common.js';
 const $ = id => document.getElementById(id);
 const clone = value => structuredClone(value);
 const state = { session: {}, options: {}, assets: [], item: null, draft: null, base: null, id: '', version: null,
-    preview: null, editRevision: 0, loadRevision: 0, searchRevision: 0, pending: false, uncertain: false, remote: null };
+    preview: null, editRevision: 0, loadRevision: 0, searchRevision: 0, pending: false, uncertain: false, createMayCommit: false, remote: null };
 const fields = new Map();
 const bonusNames = ['attack_thrust','attack_slash','attack_crush','attack_ranged','attack_magic','strength_melee','strength_ranged','magic_damage_percent','defence_thrust','defence_slash','defence_crush','defence_ranged','defence_magic'];
 const title = name => name.replaceAll('_', ' ').replace(/^./, x => x.toUpperCase());
@@ -24,6 +24,8 @@ function busy(value) {
 }
 function updateActions() {
     const locked = state.pending || state.uncertain || !state.draft;
+    const id = fields.get('item_id');
+    if (id) id.readOnly = locked || !!state.item;
     $('new-item').disabled = state.pending || state.uncertain;
     $('operation').disabled = locked;
     $('preview').disabled = locked || !state.session.can_edit;
@@ -108,7 +110,7 @@ async function loadItem(id) {
 }
 function adopt(item) {
     state.item = item; state.id = item.item_id; state.version = item.updated_at_utc;
-    state.draft = toDraft(item); state.base = clone(state.draft); state.uncertain = false; state.remote = null;
+    state.draft = toDraft(item); state.base = clone(state.draft); state.uncertain = false; state.createMayCommit = false; state.remote = null;
     $('reconcile').hidden = true; $('operation').value = item.publication_state === 'Published' ? 'save_and_publish' : 'save_draft'; render();
 }
 function newItem() {
@@ -152,6 +154,11 @@ function field(parent, object, key, label, { kind = 'text', choices, nullable = 
         }
     }
     input.addEventListener(choices ? 'change' : 'input', () => {
+        // state.id is the submitted identity. Only the current, editable new-item field can change it.
+        if (path === 'item_id' && (input !== fields.get(path) || state.pending || state.uncertain || state.item)) {
+            input.value = state.id;
+            return;
+        }
         if (kind === 'integer' || kind === 'long') validateNumber(input, kind, nullable);
         const value = input.value;
         object[key] = nullable && value === '' ? null : value; changed();
@@ -201,9 +208,7 @@ function render() {
     $('item-meta').textContent = state.item ? `${state.item.classification_label} · Updated ${state.version}` : 'Choose a permanent, lowercase item ID.';
     const draft = state.draft;
     let part = section('Identity & artwork', true); let form = grid(part);
-    const identity = { item_id: state.id };
-    const id = field(form, identity, 'item_id', 'Stable item ID', { readonly: !!state.item, hint: 'Lowercase words separated by underscores. Cannot be renamed after creation.' });
-    id.addEventListener('input', () => { state.id = id.value; });
+    field(form, state, 'id', 'Stable item ID', { path: 'item_id', hint: 'Lowercase words separated by underscores. Cannot be renamed after creation.' });
     field(form, draft, 'display_name', 'Display name');
     const artwork = element('div', null, 'artwork'); const image = element('img', null, 'art-thumb'); image.alt = 'Item icon';
     if (draft.icon_texture_path) image.src = assetUrl(draft.icon_texture_path); else image.hidden = true;
@@ -366,7 +371,7 @@ async function preview() {
     try {
         const result=await request(`/items/${encodeURIComponent(id)}/preview`,{method:'POST',body:payload});
         if(revision!==state.editRevision || id!==state.id || operation!==$('operation').value)return;
-        state.preview={draft,createNew:payload.create_new,signature:result.preview_signature,operation,revision,valid:operation==='publish'||operation==='save_and_publish'?result.valid_for_publication:result.valid_for_draft};
+        state.preview={id,draft,createNew:payload.create_new,signature:result.preview_signature,operation,revision,valid:operation==='publish'||operation==='save_and_publish'?result.valid_for_publication:result.valid_for_draft};
         showMessages(result.messages);$('review-changes').replaceChildren();
         if(!result.changes.length)$('review-changes').append(element('p','No logical field changes.','muted'));
         for(const change of result.changes){const row=element('div',null,'change');row.append(element('strong',change.field),element('pre',`Before: ${change.before ?? '—'}\nAfter: ${change.after ?? '—'}`));$('review-changes').append(row);}
@@ -377,19 +382,23 @@ async function preview() {
 }
 async function apply() {
     const current=state.preview;
-    if(state.pending || state.uncertain || !current?.valid || current.revision!==state.editRevision)return;
+    if(state.pending || state.uncertain || !current?.valid || current.id!==state.id || current.revision!==state.editRevision)return;
     if(['disable','delete'].includes(current.operation) && !confirm(`${current.operation==='delete'?'Permanently delete':'Disable'} ${state.id}?`))return;
     if(current.operation==='save_draft' && state.item?.publication_state==='Published' && !confirm('Save as Draft and remove Published state?'))return;
-    const id=state.id, meta={expected_updated_at_utc:state.version,preview_signature:current.signature};
+    const id=current.id, meta={expected_updated_at_utc:state.version,preview_signature:current.signature};
     const save=current.operation==='save_draft'||current.operation==='save_and_publish';
     const route={save_draft:'draft',save_and_publish:'save-and-publish',publish:'publish',disable:'disable',delete:'delete'}[current.operation];
     busy(true);let result;
     try {
         result=await request(`/items/${encodeURIComponent(id)}/${route}`,{method:current.operation==='save_draft'?'PUT':'POST',body:save?{...current.draft,create_new:current.createNew,...meta}:meta});
+        if(save && result?.item?.item_id!==id) throw new Error('Missing or mismatched saved item.');
     } catch(error) {
         state.preview=null;
         // A transport failure or server error can follow a committed DB transaction/export attempt.
-        state.uncertain=!error.status || error.status>=500 || error.status===409;
+        const lostResponse=!error.status || error.status>=500 || error.status===408;
+        const rejectedConflict=error.status===409 && error.errors?.some(message=>message.code==='item_version_conflict');
+        state.uncertain=lostResponse || error.status===409;
+        state.createMayCommit=current.createNew && save && state.uncertain && !rejectedConflict;
         notice(state.uncertain?`${error.message} The write outcome needs checking. Use Reload / compare; do not apply again yet.`:error.message,true);
         showMessages(error.errors||[]);$('review').hidden=false;busy(false);return;
     }
@@ -407,18 +416,35 @@ async function apply() {
 }
 async function reconcile() {
     if(state.pending || !state.id)return;
+    const id=state.id;
+    state.remote=null;
+    $('reconcile').hidden=true;
     busy(true);
     try {
-        const remote=await request(`/items/${encodeURIComponent(state.id)}`);
+        const remote=await request(`/items/${encodeURIComponent(id)}`);
+        if(remote?.item_id!==id || !remote.updated_at_utc) throw new Error('Expected the requested item and its version.');
+        const draft=toDraft(remote);
         state.remote=remote;state.preview=null;state.uncertain=true;
         $('comparison').replaceChildren();
         readonly($('comparison'),'Your local definition',state.draft);
-        readonly($('comparison'),`Server definition · ${remote.publication_state} · ${remote.updated_at_utc}`,toDraft(remote));
+        readonly($('comparison'),`Server definition · ${remote.publication_state} · ${remote.updated_at_utc}`,draft);
         $('use-server').textContent='Use server version';$('keep-local').hidden=false;$('reconcile').hidden=false;
         notice('Compare the definitions below. A matching server definition confirms stored content, not successful export or live-game reload.');
         $('reconcile').scrollIntoView({block:'start',behavior:'smooth'});
     } catch(error) {
-        if(error.status===404){state.remote=null;state.uncertain=true;$('comparison').replaceChildren(element('p','The item is absent on the server. A prior delete may have completed. Your local definition is still shown in the form.'));
+        if(error.status===404 && !state.item) {
+            state.preview=null;
+            $('review').hidden=true;
+            if(state.createMayCommit) {
+                // A read can finish before a disconnected write. No number of misses proves rollback.
+                notice(`${id} was not found yet. The save may still complete. Keep this tab open and use Reload / compare again.`,true);
+            } else if(error.errors?.some(message=>message.code==='item_not_found')) {
+                state.uncertain=false;
+                $('operation').value='save_draft';
+                notice(`${id} was not found. Your edits are retained. Preview and apply Save Draft to create a new item.`);
+            } else notice('Could not verify item absence. Reload / compare again.',true);
+        }
+        else if(error.status===404){state.remote=null;state.uncertain=true;$('comparison').replaceChildren(element('p','The item is absent on the server. A prior delete may have completed. Your local definition is still shown in the form.'));
             $('use-server').textContent='Acknowledge missing item';$('keep-local').hidden=true;$('reconcile').hidden=false;notice('Server confirms this item does not currently exist.');}
         else notice(`Could not reconcile: ${error.message} Your local edits remain.`,true);
     } finally{busy(false);}
@@ -456,13 +482,16 @@ let searchTimer;$('search').addEventListener('input',()=>{state.searchRevision++
 $('operation').addEventListener('change',changed);$('preview').addEventListener('click',preview);$('apply').addEventListener('click',apply);
 $('reload-item').addEventListener('click',reconcile);$('item-form').addEventListener('submit',event=>event.preventDefault());
 $('use-server').addEventListener('click',()=>{
+    if(state.pending || $('reconcile').hidden || (!state.remote && !state.item))return;
     if(!confirm('Discard local edits and use the current server result?'))return;
     if(state.remote)adopt(state.remote);else{state.uncertain=false;state.draft=null;state.base=null;state.id='';$('editor').hidden=true;$('empty').hidden=false;location.hash='list';}
     notice('Server result acknowledged. Export status is not inferred from the item definition.');updateActions();
 });
 $('keep-local').addEventListener('click',()=>{
-    if(!state.remote||!confirm('Keep your local edits against this server version? Preview will show the changes again before any write.'))return;
-    state.item=state.remote;state.version=state.remote.updated_at_utc;state.base=toDraft(state.remote);state.uncertain=false;state.remote=null;$('reconcile').hidden=true;changed();notice('Local edits kept. Preview again before applying.');
+    if(state.pending || $('reconcile').hidden || !state.remote || !confirm('Keep your local edits against this server version? Preview will show the changes again before any write.'))return;
+    state.item=state.remote;state.version=state.remote.updated_at_utc;state.base=toDraft(state.remote);
+    state.uncertain=false;state.createMayCommit=false;state.remote=null;
+    $('reconcile').hidden=true;render();notice('Local edits kept. Preview again before applying.');
 });
 $('session-button').addEventListener('click',async()=>{
     if(state.session.authenticated){try{await request('/logout',{method:'POST'});await refreshSession();notice('Signed out. Unsaved edits remain in this tab.');}catch(error){notice(error.message,true);}return;}
