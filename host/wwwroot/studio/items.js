@@ -119,6 +119,12 @@ function newItem() {
     $('operation').value = 'save_draft'; $('reconcile').hidden = true; notice('New items begin as Draft. Choose a stable ID and artwork, then preview your changes.'); render(); location.hash = 'detail';
 }
 function options(key, fallback = []) { return state.options[key] || fallback.map(id => ({ id, display_name: title(id) })); }
+function validateNumber(input, kind, nullable) {
+    const value = input.value;
+    const valid = nullable && value === '' || /^-?\d+$/.test(value)
+        && (kind === 'long' ? BigInt(value) >= -9223372036854775808n && BigInt(value) <= 9223372036854775807n : BigInt(value) >= -2147483648n && BigInt(value) <= 2147483647n);
+    input.setCustomValidity(valid ? '' : 'Enter a whole number within the supported range.');
+}
 function field(parent, object, key, label, { kind = 'text', choices, nullable = false, hint = '', path = key, readonly = false } = {}) {
     const wrapper = element('div', null, 'field'); const input = element(choices ? 'select' : 'input');
     input.id = `field-${fields.size}`; input.name = path; fields.set(path, input);
@@ -146,10 +152,8 @@ function field(parent, object, key, label, { kind = 'text', choices, nullable = 
         }
     }
     input.addEventListener(choices ? 'change' : 'input', () => {
+        if (kind === 'integer' || kind === 'long') validateNumber(input, kind, nullable);
         const value = input.value;
-        const valid = !['integer','long'].includes(kind) || nullable && value === '' || /^-?\d+$/.test(value)
-            && (kind === 'long' ? BigInt(value) >= -9223372036854775808n && BigInt(value) <= 9223372036854775807n : BigInt(value) >= -2147483648n && BigInt(value) <= 2147483647n);
-        input.setCustomValidity(valid ? '' : 'Enter a whole number within the supported range.');
         object[key] = nullable && value === '' ? null : value; changed();
     });
     wrapper.append(input); if (hint) wrapper.append(element('small', hint)); parent.append(wrapper); return input;
@@ -295,8 +299,20 @@ function render() {
         field(form,economy,'trade_policy','Trade policy',{choices:options('trade_policies',['tradeable','untradeable']),path:base+'trade_policy'});
         field(form,economy,'death_behavior','Death behavior',{choices:options('death_behaviors',['ordinary','always_keep','always_destroy','transform','reclaim']),path:base+'death_behavior'});
         field(form,economy,'death_transform_item_id','Death transform item ID',{nullable:true,path:base+'death_transform_item_id'});
-        field(form,economy,'shop_policy','Shop policy',{choices:options('shop_policies',['not_shop_traded','npc_buys','npc_sells','npc_buys_and_sells']),path:base+'shop_policy'});
-        for(const key of ['npc_buy_price','npc_sell_price']) field(form,economy,key,title(key),{kind:'long',nullable:true,path:base+key});
+        const shop = field(form,economy,'shop_policy','Shop policy',{choices:options('shop_policies',['not_shop_traded','npc_buys','npc_sells','npc_buys_and_sells']),path:base+'shop_policy'});
+        const buy = field(form,economy,'npc_buy_price','NPC buy price',{kind:'long',nullable:true,path:base+'npc_buy_price'});
+        const sell = field(form,economy,'npc_sell_price','NPC sell price',{kind:'long',nullable:true,path:base+'npc_sell_price'});
+        function updatePrices() {
+            const active = activePrices(economy.shop_policy);
+            buy.disabled = !active.buy;
+            sell.disabled = !active.sell;
+            buy.required = active.buy;
+            sell.required = active.sell;
+            if (active.buy) validateNumber(buy, 'long', true);
+            if (active.sell) validateNumber(sell, 'long', true);
+        }
+        shop.addEventListener('change', updatePrices);
+        updatePrices();
         field(form,economy,'reclaim_policy','Reclaim policy',{choices:options('reclaim_policies',['none','fixed_cost']),path:base+'reclaim_policy'});
         field(form,economy,'reclaim_value','Reclaim value',{kind:'long',nullable:true,path:base+'reclaim_value'});
         for(const key of ['condition_policy_id','repair_policy_id']) field(form,economy,key,title(key),{nullable:true,path:base+key,hint:'Reserved for draft planning; existing publication rules apply.'});
@@ -324,15 +340,33 @@ function formValid() {
     if(!state.id || !/^[a-z0-9]+(?:_[a-z0-9]+)*$/.test(state.id)) {notice('Use a stable item ID such as iron_sword.',true);return false;}
     return true;
 }
+function activePrices(shop) {
+    return {
+        buy: shop === 'npc_buys' || shop === 'npc_buys_and_sells',
+        sell: shop === 'npc_sells' || shop === 'npc_buys_and_sells'
+    };
+}
+function previewDraft() {
+    // Keep inactive text in the form only. Preview and save use the same nullable prices.
+    const draft = clone(state.draft);
+    const economy = draft.economy_lifecycle;
+    if (economy) {
+        const active = activePrices(economy.shop_policy);
+        if (!active.buy) economy.npc_buy_price = null;
+        if (!active.sell) economy.npc_sell_price = null;
+    }
+    return draft;
+}
 async function preview() {
     if(state.pending || state.uncertain || !formValid()) return;
     const revision=state.editRevision, operation=$('operation').value, id=state.id;
-    const payload={...clone(state.draft),create_new:state.item===null,expected_updated_at_utc:state.version,target_operation:operation};
+    const draft = previewDraft();
+    const payload={...draft,create_new:state.item===null,expected_updated_at_utc:state.version,target_operation:operation};
     busy(true);state.preview=null;
     try {
         const result=await request(`/items/${encodeURIComponent(id)}/preview`,{method:'POST',body:payload});
         if(revision!==state.editRevision || id!==state.id || operation!==$('operation').value)return;
-        state.preview={createNew:payload.create_new,signature:result.preview_signature,operation,revision,valid:operation==='publish'||operation==='save_and_publish'?result.valid_for_publication:result.valid_for_draft};
+        state.preview={draft,createNew:payload.create_new,signature:result.preview_signature,operation,revision,valid:operation==='publish'||operation==='save_and_publish'?result.valid_for_publication:result.valid_for_draft};
         showMessages(result.messages);$('review-changes').replaceChildren();
         if(!result.changes.length)$('review-changes').append(element('p','No logical field changes.','muted'));
         for(const change of result.changes){const row=element('div',null,'change');row.append(element('strong',change.field),element('pre',`Before: ${change.before ?? '—'}\nAfter: ${change.after ?? '—'}`));$('review-changes').append(row);}
@@ -351,7 +385,7 @@ async function apply() {
     const route={save_draft:'draft',save_and_publish:'save-and-publish',publish:'publish',disable:'disable',delete:'delete'}[current.operation];
     busy(true);let result;
     try {
-        result=await request(`/items/${encodeURIComponent(id)}/${route}`,{method:current.operation==='save_draft'?'PUT':'POST',body:save?{...clone(state.draft),create_new:current.createNew,...meta}:meta});
+        result=await request(`/items/${encodeURIComponent(id)}/${route}`,{method:current.operation==='save_draft'?'PUT':'POST',body:save?{...current.draft,create_new:current.createNew,...meta}:meta});
     } catch(error) {
         state.preview=null;
         // A transport failure or server error can follow a committed DB transaction/export attempt.

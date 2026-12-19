@@ -1036,6 +1036,14 @@ func _consumable_payload() -> Dictionary:
 	}
 
 
+func _npc_buys(shop: String) -> bool:
+	return shop == "npc_buys" or shop == "npc_buys_and_sells"
+
+
+func _npc_sells(shop: String) -> bool:
+	return shop == "npc_sells" or shop == "npc_buys_and_sells"
+
+
 func _economy_payload() -> Dictionary:
 	var transform := _selected_metadata(_death_behavior) == "transform"
 	var shop := _selected_metadata(_shop_policy)
@@ -1046,8 +1054,8 @@ func _economy_payload() -> Dictionary:
 		"death_behavior": _selected_metadata(_death_behavior),
 		"death_transform_item_id": _optional_payload(_death_transform_item_id.text) if transform else null,
 		"shop_policy": shop,
-		"npc_buy_price": _economic_integer(_npc_buy_price) if shop == "npc_buys" or shop == "npc_buys_and_sells" else null,
-		"npc_sell_price": _economic_integer(_npc_sell_price) if shop == "npc_sells" or shop == "npc_buys_and_sells" else null,
+		"npc_buy_price": _economic_integer(_npc_buy_price) if _npc_buys(shop) else null,
+		"npc_sell_price": _economic_integer(_npc_sell_price) if _npc_sells(shop) else null,
 		"reclaim_policy": _selected_metadata(_reclaim_policy) if reclaim else "none",
 		"reclaim_value": _economic_integer(_reclaim_value) if reclaim else null,
 		"condition_policy_id": _optional_payload(_condition_policy_id.text),
@@ -1079,12 +1087,16 @@ func _on_economy_policy_changed() -> void:
 func _update_economy_controls() -> void:
 	var transform := _selected_metadata(_death_behavior) == "transform"
 	var reclaim := _selected_metadata(_death_behavior) == "reclaim"
-	var shop := _selected_metadata(_shop_policy)
 	_death_transform_item_id.editable = transform
-	_npc_buy_price.editable = shop == "npc_buys" or shop == "npc_buys_and_sells"
-	_npc_sell_price.editable = shop == "npc_sells" or shop == "npc_buys_and_sells"
+	_update_price_controls()
 	_reclaim_policy.disabled = not reclaim
 	_reclaim_value.editable = reclaim
+
+
+func _update_price_controls() -> void:
+	var shop := _selected_metadata(_shop_policy)
+	_npc_buy_price.editable = _npc_buys(shop)
+	_npc_sell_price.editable = _npc_sells(shop)
 
 
 func _economic_integer(control: LineEdit) -> int:
@@ -1092,21 +1104,21 @@ func _economic_integer(control: LineEdit) -> int:
 
 
 func _has_valid_economy_integers() -> bool:
-	for control in [_reference_value, _npc_buy_price, _npc_sell_price, _reclaim_value]:
-		var line_edit := control as LineEdit
-		var value: String = line_edit.text.strip_edges()
-		if not value.is_empty() and (not value.is_valid_int() or value.begins_with("-")):
-			return false
-	if _reference_value.text.strip_edges().is_empty():
-		return false
 	var shop := _selected_metadata(_shop_policy)
-	if (shop == "npc_buys" or shop == "npc_buys_and_sells") and _npc_buy_price.text.strip_edges().is_empty():
-		return false
-	if (shop == "npc_sells" or shop == "npc_buys_and_sells") and _npc_sell_price.text.strip_edges().is_empty():
-		return false
-	if _selected_metadata(_death_behavior) == "reclaim" and _reclaim_value.text.strip_edges().is_empty():
-		return false
-	return true
+	var required: Array[LineEdit] = [_reference_value]
+	if _npc_buys(shop):
+		required.append(_npc_buy_price)
+	if _npc_sells(shop):
+		required.append(_npc_sell_price)
+	for control in required:
+		var value := control.text.strip_edges()
+		if not value.is_valid_int() or value.begins_with("-"):
+			return false
+
+	var reclaim_value := _reclaim_value.text.strip_edges()
+	if reclaim_value.is_empty():
+		return _selected_metadata(_death_behavior) != "reclaim"
+	return reclaim_value.is_valid_int() and not reclaim_value.begins_with("-")
 
 
 func _equipment_payload() -> Dictionary:
@@ -2097,6 +2109,8 @@ func _update_contextual_sections() -> void:
 func _set_form_enabled(enabled: bool) -> void:
 	for edit in [_item_id, _display_name, _result_item_id, _success_message, _animation_id, _sound_path, _weapon_profile_id, _reference_value, _npc_buy_price, _npc_sell_price, _reclaim_value, _death_transform_item_id, _condition_policy_id, _repair_policy_id]:
 		edit.editable = enabled and (edit != _item_id or _current_item.is_empty())
+	if enabled:
+		_update_price_controls()
 	for option in [_icon, _use_action, _equipment_slot, _weapon_attack_type, _weapon_ranged_damage_type, _weapon_ammunition_family, _ammunition_family, _ammunition_damage_type, _operation]:
 		option.disabled = not enabled
 	for spin in [_consume_quantity, _cooldown_ms, _required_strength, _weapon_min_range, _weapon_max_range, _weapon_speed_units, _ammunition_tier, _maximum_ammunition_tier]:
