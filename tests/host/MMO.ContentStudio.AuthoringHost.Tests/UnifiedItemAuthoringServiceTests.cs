@@ -1,3 +1,5 @@
+using Microsoft.AspNetCore.Http;
+using MMO.ContentStudio.AuthoringHost.Http;
 using System.Text.Json;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
@@ -141,6 +143,34 @@ public sealed class UnifiedItemAuthoringServiceTests : IDisposable
         {
             Directory.Delete(_clientRoot, true);
         }
+    }
+
+    [Fact]
+    public async Task DeletedDraftCannotBeRecreatedByAnItemEdit()
+    {
+        var repository = new InMemoryUnifiedItemRepository();
+        var service = CreateService(repository);
+        var token = TestContext.Current.CancellationToken;
+        var draft = new SaveItemDraftRequest("Pick", IconPath, null, null, [], null, null, CreateNew: true);
+        var created = await SaveDraftWithPreviewAsync(service, ItemId, draft);
+        AssertSucceeded(created);
+
+        var edit = draft with { DisplayName = "Edited Pick", CreateNew = false, ExpectedUpdatedAtUtc = created.Value!.Item.UpdatedAtUtc };
+        var updated = await SaveDraftWithPreviewAsync(service, ItemId, edit);
+        AssertSucceeded(updated);
+        Assert.Equal(edit.DisplayName, updated.Value!.Item.DisplayName);
+
+        edit = edit with { ExpectedUpdatedAtUtc = updated.Value.Item.UpdatedAtUtc };
+        var preview = await service.PreviewAsync(ItemId, ToPreview(edit, "save_draft"), token);
+        AssertSucceeded(preview);
+        repository.Records.Remove(ItemId);
+        var stale = await service.SaveDraftAsync(ItemId, edit with { PreviewSignature = preview.Value!.PreviewSignature }, token);
+        Assert.Contains(stale.Errors, error => error.Code == "item_version_conflict");
+        var response = AuthoringHttpResults.FromOperation(new DefaultHttpContext(), stale);
+        Assert.Equal(409, Assert.IsAssignableFrom<IStatusCodeHttpResult>(response).StatusCode);
+        var dropped = await service.PreviewAsync(ItemId, ToPreview(edit with { ExpectedUpdatedAtUtc = null }, "save_draft"), token);
+        Assert.Contains(dropped.Errors, error => error.Code == "item_version_conflict");
+        Assert.Empty(repository.Records);
     }
 
     [Fact]
@@ -805,6 +835,7 @@ public sealed class UnifiedItemAuthoringServiceTests : IDisposable
 
         var missingVisibleNorthAnchor = request with
         {
+            CreateNew = false,
             ExpectedUpdatedAtUtc = repository.Records[ItemId].UpdatedAtUtc,
             Equipment = request.Equipment! with
             {
@@ -1301,7 +1332,8 @@ public sealed class UnifiedItemAuthoringServiceTests : IDisposable
             EquipmentDraft(),
             [ToolDraft()],
             expected,
-            null);
+            null,
+            CreateNew: expected is null);
 
     private static PreviewItemRequest ToPreview(SaveItemDraftRequest request, string operation) =>
         new(
@@ -1312,7 +1344,8 @@ public sealed class UnifiedItemAuthoringServiceTests : IDisposable
                 request.ToolCapabilities,
                 request.ExpectedUpdatedAtUtc,
                 operation,
-                request.EconomyLifecycle);
+                request.EconomyLifecycle,
+                CreateNew: request.CreateNew);
 
     private static SaveItemDraftRequest ToSaveRequest(UnifiedItemRecord record, DateTimeOffset? expected)
     {
@@ -1443,7 +1476,7 @@ public sealed class UnifiedItemAuthoringServiceTests : IDisposable
             });
 
     private static EquipmentCombatProfileDefinition WeaponProfile() =>
-        new("battle_pick", "melee", "crush", 1, 1, 4);
+        new("battle_pick", "melee", 1, 1, 4, MeleeCombatOptions: [new(1, "pound", "Pound", "accurate", "crush")]);
 
     private static ItemToolCapabilityDraft ToolDraft() =>
         new("mining", 1, "swing", null);
@@ -1580,6 +1613,21 @@ public sealed class UnifiedItemAuthoringServiceTests : IDisposable
         public Task<IReadOnlyList<AuthoringOption>> LoadPublishedItemOptionsAsync(CancellationToken cancellationToken = default) =>
             Task.FromResult<IReadOnlyList<AuthoringOption>>([]);
 
+        // This fixture contains item definitions only, with no character possessions or shop stock.
+        public Task<bool> HasTwoHandedEquipmentConflictAsync(string itemId, CancellationToken cancellationToken = default) =>
+            Task.FromResult(false);
+
+        public Task<bool> HasIncompatibleStackQuantitiesAsync(string itemId, CancellationToken cancellationToken = default) =>
+            Task.FromResult(false);
+
+        public Task<bool> HasShopReferencesAsync(string itemId, bool publishedOnly, CancellationToken cancellationToken = default) =>
+            Task.FromResult(false);
+
+        public Task<IReadOnlyList<string>> LoadIncompatiblePublishedShopsAsync(
+            string itemId, string shopPolicy, long? npcBuyPrice, long? npcSellPrice,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult<IReadOnlyList<string>>([]);
+
         public Task<bool> HasLiveReferencesAsync(string itemId, CancellationToken cancellationToken = default) =>
             Task.FromResult(false);
 
@@ -1617,6 +1665,26 @@ public sealed class UnifiedItemAuthoringServiceTests : IDisposable
             }
 
             var saved = ToRecord(itemId, draft, false, NextTimestamp());
+            Records[itemId] = saved;
+            _corruptNextLoad = CorruptNextReloadAfterSave;
+            return Task.FromResult(saved);
+        }
+
+        public Task<UnifiedItemRecord> SaveAndPublishAsync(
+            string itemId, NormalizedItemDraft draft, DateTimeOffset? expectedUpdatedAtUtc,
+            CancellationToken cancellationToken = default)
+        {
+            Records.TryGetValue(itemId, out var existing);
+            EnsureExpectedVersion(itemId, existing, expectedUpdatedAtUtc);
+            if (existing is null)
+                throw new UnifiedItemNotFoundException(itemId);
+            if (!existing.RuntimeEnabled)
+                throw new UnifiedItemConcurrencyException(itemId, existing.UpdatedAtUtc);
+            if (HasPendingDialogueSettlementReferences)
+                throw new UnifiedItemReferencedByPendingDialogueSettlementException(itemId, "save_and_publish");
+
+            // Replace the complete aggregate while keeping it published, without a draft transition.
+            var saved = ToRecord(itemId, draft, true, NextTimestamp());
             Records[itemId] = saved;
             _corruptNextLoad = CorruptNextReloadAfterSave;
             return Task.FromResult(saved);

@@ -122,15 +122,18 @@ public sealed class UnifiedItemAuthoringService
         try
         {
             var existing = await _repository.LoadAsync(itemId, cancellationToken);
-            if (HasVersionConflict(existing, request.ExpectedUpdatedAtUtc))
-            {
-                return VersionConflict<ItemPreviewResponse>(itemId);
-            }
-
             var operation = NormalizePreviewOperation(request.TargetOperation);
             if (operation is null)
             {
                 return AuthoringOperationResult<ItemPreviewResponse>.Failure(InvalidTargetOperation());
+            }
+            var saving = operation is "save_draft" or "save_and_publish";
+            var versionConflict = saving
+                ? !DraftSaveGuard.Matches(request.CreateNew, request.ExpectedUpdatedAtUtc, existing?.UpdatedAtUtc)
+                : HasVersionConflict(existing, request.ExpectedUpdatedAtUtc);
+            if (versionConflict || (operation == "save_and_publish" && request.CreateNew))
+            {
+                return VersionConflict<ItemPreviewResponse>(itemId);
             }
             if (operation is "publish" or "disable" or "delete" && existing is null)
             {
@@ -172,7 +175,7 @@ public sealed class UnifiedItemAuthoringService
                     messages,
                     CalculateChanges(existing, requested, operation),
                     validation.AssetPreviewFilePath,
-                    ComputePreviewSignature(itemId, operation, effective, request.ExpectedUpdatedAtUtc)));
+                    ComputePreviewSignature(itemId, operation, effective, request.ExpectedUpdatedAtUtc, request.CreateNew)));
         }
         catch (Exception exception) when (IsDatabaseFailure(exception))
         {
@@ -196,13 +199,18 @@ public sealed class UnifiedItemAuthoringService
         {
             var existing = await _repository.LoadAsync(itemId, cancellationToken);
             var wasRuntimeEnabled = existing?.RuntimeEnabled == true;
-            if (publish && !wasRuntimeEnabled)
-                return AuthoringOperationResult<ItemMutationResponse>.Failure(SaveAndPublishRequiresPublished());
             var draft = Normalize(request);
-            if (!IsMatchingPreview(itemId, operation, draft, request.ExpectedUpdatedAtUtc, request.PreviewSignature))
+            if (!IsMatchingPreview(itemId, operation, draft, request.ExpectedUpdatedAtUtc, request.PreviewSignature, request.CreateNew))
             {
                 return AuthoringOperationResult<ItemMutationResponse>.Failure(PreviewMismatch(operation));
             }
+
+            if ((publish && request.CreateNew) || !DraftSaveGuard.Matches(request.CreateNew, request.ExpectedUpdatedAtUtc, existing?.UpdatedAtUtc))
+            {
+                return VersionConflict<ItemMutationResponse>(itemId);
+            }
+            if (publish && !wasRuntimeEnabled)
+                return AuthoringOperationResult<ItemMutationResponse>.Failure(SaveAndPublishRequiresPublished());
 
             var validation = await _validator.ValidateAsync(itemId, draft, existing, publish, cancellationToken);
             if (publish ? !validation.ValidForPublication : !validation.ValidForDraft)
@@ -225,7 +233,7 @@ public sealed class UnifiedItemAuthoringService
                 itemId,
                 draft,
                 request.ExpectedUpdatedAtUtc,
-                existing is null,
+                request.CreateNew,
                 cancellationToken);
             var verified = await _repository.LoadAsync(itemId, cancellationToken);
             if (verified is null || !Equivalent(saved, verified) || verified.RuntimeEnabled != publish)
@@ -672,12 +680,13 @@ public sealed class UnifiedItemAuthoringService
         string itemId,
         string operation,
         NormalizedItemDraft draft,
-        DateTimeOffset? expectedUpdatedAtUtc)
+        DateTimeOffset? expectedUpdatedAtUtc,
+        bool createNew = false)
     {
         var payload = JsonSerializer.Serialize(new
         {
             item_id = itemId,
-            operation,
+            operation = createNew && operation == "save_draft" ? "create_draft" : operation,
             draft,
             expected_updated_at_utc = expectedUpdatedAtUtc?.ToUniversalTime()
         });
@@ -689,11 +698,12 @@ public sealed class UnifiedItemAuthoringService
         string operation,
         NormalizedItemDraft draft,
         DateTimeOffset? expectedUpdatedAtUtc,
-        string? previewSignature) =>
+        string? previewSignature,
+        bool createNew = false) =>
         !string.IsNullOrWhiteSpace(previewSignature)
         && string.Equals(
             previewSignature,
-            ComputePreviewSignature(itemId, operation, draft, expectedUpdatedAtUtc),
+            ComputePreviewSignature(itemId, operation, draft, expectedUpdatedAtUtc, createNew),
             StringComparison.Ordinal);
 
     private static string? NormalizePreviewOperation(string? operation)
@@ -783,7 +793,7 @@ public sealed class UnifiedItemAuthoringService
     private static AuthoringOperationResult<T> VersionConflict<T>(string itemId) =>
         AuthoringOperationResult<T>.Failure(new ApiError(
             "item_version_conflict",
-            $"Item '{itemId}' changed after it was loaded. Reload before applying changes.",
+            $"Item '{itemId}' changed, was deleted, or has no matching version. Copy your edits before reloading. Use New to create a separate draft.",
             ValidationSeverity.Error,
             "expected_updated_at_utc"));
 

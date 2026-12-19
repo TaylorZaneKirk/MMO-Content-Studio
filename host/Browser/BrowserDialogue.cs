@@ -112,7 +112,7 @@ public static class BrowserDialogue
     private static IResult Result<T>(AuthoringOperationResult<T> result)
     {
         var status = result.Succeeded ? 200 : result.Errors.Any(error => error.Code == "dialogue_not_found") ? 404
-            : result.Errors.Any(error => error.Code == "dialogue_version_conflict") ? 409
+            : result.Errors.Any(error => error.Code is "dialogue_version_conflict" or "dialogue_duplicate_id") ? 409
             : result.Errors.Any(error => error.Code == "dialogue_reload_verification_failed") ? 500
             : result.Errors.Any(error => error.Code is "database_unavailable" or "dialogue_database_unavailable" or "dialogue_schema_unavailable") ? 503 : 400;
         var errors = result.Errors.Select(error => error.Code is "database_unavailable" or "dialogue_database_unavailable" or "dialogue_schema_unavailable"

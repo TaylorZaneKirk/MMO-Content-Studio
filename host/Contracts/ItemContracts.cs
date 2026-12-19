@@ -91,7 +91,8 @@ public sealed record SaveItemDraftRequest(
     [property: JsonPropertyName("expected_updated_at_utc")] DateTimeOffset? ExpectedUpdatedAtUtc,
     [property: JsonPropertyName("preview_signature")] string? PreviewSignature,
     [property: JsonPropertyName("economy_lifecycle")] ItemEconomyLifecycleDraft? EconomyLifecycle = null,
-    [property: JsonPropertyName("stackable")] bool Stackable = false);
+    [property: JsonPropertyName("stackable")] bool Stackable = false,
+    [property: JsonPropertyName("create_new")] bool CreateNew = false);
 
 public sealed record PreviewItemRequest(
     [property: JsonPropertyName("display_name")] string DisplayName,
@@ -102,7 +103,8 @@ public sealed record PreviewItemRequest(
     [property: JsonPropertyName("expected_updated_at_utc")] DateTimeOffset? ExpectedUpdatedAtUtc,
     [property: JsonPropertyName("target_operation")] string TargetOperation,
     [property: JsonPropertyName("economy_lifecycle")] ItemEconomyLifecycleDraft? EconomyLifecycle = null,
-    [property: JsonPropertyName("stackable")] bool Stackable = false);
+    [property: JsonPropertyName("stackable")] bool Stackable = false,
+    [property: JsonPropertyName("create_new")] bool CreateNew = false);
 
 public sealed record ItemEconomyLifecycleDefinition(
     [property: JsonPropertyName("reference_value")] long ReferenceValue,

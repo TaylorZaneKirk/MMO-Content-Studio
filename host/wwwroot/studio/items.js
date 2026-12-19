@@ -327,12 +327,12 @@ function formValid() {
 async function preview() {
     if(state.pending || state.uncertain || !formValid()) return;
     const revision=state.editRevision, operation=$('operation').value, id=state.id;
-    const payload={...clone(state.draft),expected_updated_at_utc:state.version,target_operation:operation};
+    const payload={...clone(state.draft),create_new:state.item===null,expected_updated_at_utc:state.version,target_operation:operation};
     busy(true);state.preview=null;
     try {
         const result=await request(`/items/${encodeURIComponent(id)}/preview`,{method:'POST',body:payload});
         if(revision!==state.editRevision || id!==state.id || operation!==$('operation').value)return;
-        state.preview={signature:result.preview_signature,operation,revision,valid:operation==='publish'||operation==='save_and_publish'?result.valid_for_publication:result.valid_for_draft};
+        state.preview={createNew:payload.create_new,signature:result.preview_signature,operation,revision,valid:operation==='publish'||operation==='save_and_publish'?result.valid_for_publication:result.valid_for_draft};
         showMessages(result.messages);$('review-changes').replaceChildren();
         if(!result.changes.length)$('review-changes').append(element('p','No logical field changes.','muted'));
         for(const change of result.changes){const row=element('div',null,'change');row.append(element('strong',change.field),element('pre',`Before: ${change.before ?? '—'}\nAfter: ${change.after ?? '—'}`));$('review-changes').append(row);}
@@ -351,7 +351,7 @@ async function apply() {
     const route={save_draft:'draft',save_and_publish:'save-and-publish',publish:'publish',disable:'disable',delete:'delete'}[current.operation];
     busy(true);let result;
     try {
-        result=await request(`/items/${encodeURIComponent(id)}/${route}`,{method:current.operation==='save_draft'?'PUT':'POST',body:save?{...clone(state.draft),...meta}:meta});
+        result=await request(`/items/${encodeURIComponent(id)}/${route}`,{method:current.operation==='save_draft'?'PUT':'POST',body:save?{...clone(state.draft),create_new:current.createNew,...meta}:meta});
     } catch(error) {
         state.preview=null;
         // A transport failure or server error can follow a committed DB transaction/export attempt.

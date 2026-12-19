@@ -372,7 +372,7 @@ func _on_request_failed(operation: String, message: String, errors: Array) -> vo
 	_workspace_support.render_validation(_validation, errors)
 	_apply_button.disabled = true
 	if _has_error_code(errors, "dialogue_version_conflict"):
-		_status.text = "Version conflict. Reload the dialogue definition before applying changes."
+		_status.text = "Version conflict. Your edits are retained. Copy them before reloading. If deleted, use New to start a separate draft."
 	if operation == "dialogue_options" or operation == "dialogues":
 		_schema_available = false
 		_set_form_enabled(false)
@@ -514,6 +514,7 @@ func _preview() -> void:
 	var payload := _payload()
 	payload.erase("preview_signature")
 	payload["target_operation"] = _selected_metadata(_operation)
+	payload["create_new"] = _is_new
 	_client.preview_dialogue(dialogue_definition_id, payload)
 	_status.text = "Calculating validation and exact logical changes..."
 
@@ -548,6 +549,7 @@ func _apply() -> void:
 		_:
 			var payload := _payload()
 			payload["preview_signature"] = preview_signature
+			payload["create_new"] = _is_new
 			_client.save_dialogue_draft(dialogue_definition_id, payload)
 			_status.text = "Saving complete dialogue draft..."
 	_apply_button.disabled = true

@@ -191,16 +191,13 @@ public sealed class DialogueRepository : IDialogueRepository
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
         await LockDialogueContentStateAsync(connection, transaction, dialogueDefinitionId, cancellationToken);
         var existing = await LoadAsync(connection, transaction, dialogueDefinitionId, true, cancellationToken);
-        EnsureExpectedVersion(existing, expectedUpdatedAtUtc, dialogueDefinitionId);
-        if (existing is null)
+        if (!DraftSaveGuard.Matches(false, expectedUpdatedAtUtc, existing?.UpdatedAtUtc))
         {
-            await InsertRootAsync(connection, transaction, dialogueDefinitionId, draft, cancellationToken);
+            throw new DialogueDefinitionConcurrencyException(dialogueDefinitionId, existing?.UpdatedAtUtc);
         }
-        else
-        {
-            await UpdateRootAsync(connection, transaction, dialogueDefinitionId, draft, cancellationToken);
-            await DeleteChildrenAsync(connection, transaction, dialogueDefinitionId, cancellationToken);
-        }
+
+        await UpdateRootAsync(connection, transaction, dialogueDefinitionId, draft, cancellationToken);
+        await DeleteChildrenAsync(connection, transaction, dialogueDefinitionId, cancellationToken);
 
         await ReplaceChildrenAsync(connection, transaction, dialogueDefinitionId, draft, cancellationToken);
         var saved = await LoadAsync(connection, transaction, dialogueDefinitionId, false, cancellationToken)

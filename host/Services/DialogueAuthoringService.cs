@@ -117,7 +117,9 @@ public sealed class DialogueAuthoringService
             }
 
             var existing = await _repository.LoadAsync(stableId, cancellationToken);
-            if (HasVersionConflict(existing, request.ExpectedUpdatedAtUtc))
+            if (operation == "save_draft"
+                ? !DraftSaveGuard.Matches(request.CreateNew, request.ExpectedUpdatedAtUtc, existing?.UpdatedAtUtc)
+                : HasVersionConflict(existing, request.ExpectedUpdatedAtUtc))
             {
                 return VersionConflict<DialoguePreviewResponse>(stableId);
             }
@@ -172,7 +174,8 @@ public sealed class DialogueAuthoringService
                         stableId,
                         operation,
                         effective,
-                        request.ExpectedUpdatedAtUtc)));
+                        request.ExpectedUpdatedAtUtc,
+                        request.CreateNew)));
         }
         catch (Exception exception) when (IsDatabaseFailure(exception))
         {
@@ -225,9 +228,15 @@ public sealed class DialogueAuthoringService
                     "save_draft",
                     draft,
                     request.ExpectedUpdatedAtUtc,
-                    request.PreviewSignature))
+                    request.PreviewSignature,
+                    request.CreateNew))
             {
                 return AuthoringOperationResult<DialogueMutationResponse>.Failure(PreviewMismatch("save_draft"));
+            }
+
+            if (!DraftSaveGuard.Matches(request.CreateNew, request.ExpectedUpdatedAtUtc, existing?.UpdatedAtUtc))
+            {
+                return VersionConflict<DialogueMutationResponse>(stableId);
             }
 
             var validation = _validator.Validate(stableId, draft, existing, false);
@@ -236,7 +245,7 @@ public sealed class DialogueAuthoringService
                 return AuthoringOperationResult<DialogueMutationResponse>.Failure(validation.Messages);
             }
 
-            var saved = existing is null
+            var saved = request.CreateNew
                 ? await _repository.InsertDraftAsync(stableId, draft, cancellationToken)
                 : await _repository.ReplaceDraftAsync(stableId, draft, request.ExpectedUpdatedAtUtc, cancellationToken);
             var verified = await _repository.LoadAsync(stableId, cancellationToken);
@@ -374,12 +383,13 @@ public sealed class DialogueAuthoringService
         string dialogueDefinitionId,
         string operation,
         DialogueDraft draft,
-        DateTimeOffset? expectedUpdatedAtUtc)
+        DateTimeOffset? expectedUpdatedAtUtc,
+        bool createNew = false)
     {
         var payload = JsonSerializer.Serialize(new
         {
             dialogue_definition_id = dialogueDefinitionId,
-            operation,
+            operation = createNew && operation == "save_draft" ? "create_draft" : operation,
             expected_updated_at_utc = expectedUpdatedAtUtc?.ToUniversalTime(),
             draft = ToSignatureDraft(draft)
         });
@@ -392,10 +402,11 @@ public sealed class DialogueAuthoringService
         string operation,
         DialogueDraft draft,
         DateTimeOffset? expectedUpdatedAtUtc,
-        string? suppliedSignature) =>
+        string? suppliedSignature,
+        bool createNew = false) =>
         string.Equals(
             suppliedSignature,
-            ComputePreviewSignature(dialogueDefinitionId, operation, draft, expectedUpdatedAtUtc),
+            ComputePreviewSignature(dialogueDefinitionId, operation, draft, expectedUpdatedAtUtc, createNew),
             StringComparison.Ordinal);
 
     public static bool EquivalentDraft(DialogueDefinitionRecord record, DialogueDraft draft) =>
@@ -952,7 +963,7 @@ public sealed class DialogueAuthoringService
     private static AuthoringOperationResult<T> VersionConflict<T>(string dialogueDefinitionId) =>
         AuthoringOperationResult<T>.Failure(new ApiError(
             "dialogue_version_conflict",
-            $"Dialogue definition '{dialogueDefinitionId}' changed after it was loaded. Reload before applying changes.",
+            $"Dialogue definition '{dialogueDefinitionId}' changed, was deleted, or has no matching version. Copy your edits before reloading. Use New to create a separate draft.",
             ValidationSeverity.Error,
             "updated_at_utc"));
 

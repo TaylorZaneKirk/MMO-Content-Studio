@@ -421,7 +421,7 @@ async function preview() {
     if (operation !== 'save_draft' && dirty()) { notice('Save or discard local edits before applying an operation to the saved Dialogue.', true); return; }
     if (!/^[a-z][a-z0-9]*(_[a-z0-9]+)*$/.test(state.id)) { notice('Use a stable lowercase Dialogue ID, with optional underscore-separated words.', true); fields.get('dialogue_definition_id').focus(); return; }
     const revision = state.editRevision, id = state.id;
-    const payload = { ...clone(state.draft), expected_updated_at_utc: state.version, target_operation: operation };
+    const payload = { ...clone(state.draft), create_new: state.definition === null, expected_updated_at_utc: state.version, target_operation: operation };
     state.preview = null; busy(true);
     try {
         const response = await request(`/dialogue/${encodeURIComponent(id)}/preview`, { method: 'POST', body: payload });
@@ -444,7 +444,7 @@ async function apply() {
         const path = reviewed.operation === 'save_draft' ? 'draft' : reviewed.operation.replaceAll('_', '-');
         const result = await request(`/dialogue/${encodeURIComponent(reviewed.id)}/${path}`, {
             method: reviewed.operation === 'save_draft' ? 'PUT' : 'POST', body: reviewed.operation === 'save_draft'
-                ? { display_name: reviewed.payload.display_name, schema_version: reviewed.payload.schema_version, entry_points: reviewed.payload.entry_points, nodes: reviewed.payload.nodes, metadata_description: reviewed.payload.metadata_description, notes: reviewed.payload.notes, expected_updated_at_utc: state.version, preview_signature: reviewed.signature }
+                ? { display_name: reviewed.payload.display_name, schema_version: reviewed.payload.schema_version, entry_points: reviewed.payload.entry_points, nodes: reviewed.payload.nodes, metadata_description: reviewed.payload.metadata_description, notes: reviewed.payload.notes, create_new: reviewed.payload.create_new, expected_updated_at_utc: reviewed.payload.expected_updated_at_utc, preview_signature: reviewed.signature }
                 : { expected_updated_at_utc: state.version, preview_signature: reviewed.signature }
         });
         if (result?.database_committed !== true || (reviewed.operation !== 'delete' && !result.definition)) throw new Error('The host response did not confirm the complete write outcome.');
@@ -479,9 +479,9 @@ async function reconcile() {
             $('use-server').textContent = 'Use server version'; $('keep-local').textContent = 'Keep my edits on this version';
         } else {
             $('comparison').append(element('p', 'The Dialogue is absent on the server. A prior deletion may have completed.'));
-            $('use-server').textContent = 'Acknowledge missing Dialogue'; $('keep-local').textContent = 'Keep edits as a new draft';
+            $('use-server').textContent = 'Acknowledge missing Dialogue';
         }
-        $('keep-local').hidden = false; $('reconcile').hidden = false;
+        $('keep-local').hidden = !state.remote; $('reconcile').hidden = false;
         notice('Compare before continuing. Stored content does not prove catalog export or live-game reload.');
         $('reconcile').scrollIntoView({ block: 'start', behavior: 'smooth' });
     } catch (error) { notice(`Could not reconcile: ${error.message} Local edits remain.`, true); }
@@ -495,8 +495,8 @@ $('use-server').addEventListener('click', () => {
     notice('Server result acknowledged. Export status is not inferred from stored content.'); updateActions(); void search();
 });
 $('keep-local').addEventListener('click', () => {
-    if (state.pending || state.remote === undefined || !confirm('Keep these edits against the current server result? A fresh preview is required before writing.')) return;
-    state.definition = state.remote; state.version = state.remote?.updated_at_utc ?? null; state.base = state.remote ? toDraft(state.remote) : null;
+    if (state.pending || !state.remote || !confirm('Keep these edits against the current server result? A fresh preview is required before writing.')) return;
+    state.definition = state.remote; state.version = state.remote.updated_at_utc; state.base = toDraft(state.remote);
     state.uncertain = false; state.remote = undefined; $('reconcile').hidden = true;
     $('operation').value = 'save_draft'; render(true);
     notice('Local edits retained against the current version. Preview again before applying.');

@@ -432,13 +432,10 @@ public sealed class UnifiedItemRepository : IUnifiedItemRepository
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
         await LockItemContentStateAsync(connection, transaction, itemId, cancellationToken);
         var existing = await LoadAggregateAsync(connection, transaction, itemId, true, cancellationToken);
-        if (expectNew && existing is not null)
+        if (!DraftSaveGuard.Matches(expectNew, expectedUpdatedAtUtc, existing?.UpdatedAtUtc))
         {
-            throw new UnifiedItemConcurrencyException(itemId, existing.UpdatedAtUtc);
+            throw new UnifiedItemConcurrencyException(itemId, existing?.UpdatedAtUtc);
         }
-        EnsureExpectedVersion(existing, expectedUpdatedAtUtc, itemId);
-        if (publish && existing is null)
-            throw new UnifiedItemNotFoundException(itemId);
         if (publish && !existing!.RuntimeEnabled)
             throw new UnifiedItemConcurrencyException(itemId, existing.UpdatedAtUtc);
         if (existing?.RuntimeEnabled == true)
@@ -446,7 +443,7 @@ public sealed class UnifiedItemRepository : IUnifiedItemRepository
             await EnsureNoPendingDialogueSettlementReferencesAsync(connection, transaction, itemId, publish ? "save_and_publish" : "save_draft", cancellationToken);
         }
 
-        const string sql = """
+        var sql = expectNew ? """
             insert into item_definitions (
                 item_id,
                 item_name,
@@ -490,27 +487,29 @@ public sealed class UnifiedItemRepository : IUnifiedItemRepository
                 @repair_policy_id,
                 now()
             )
-            on conflict (item_id)
-            do update set
-                item_name = excluded.item_name,
-                icon_texture_path = excluded.icon_texture_path,
-                stackable = excluded.stackable,
-                equipment_slot_id = excluded.equipment_slot_id,
-                two_handed = excluded.two_handed,
-                required_strength = excluded.required_strength,
-                reference_value = excluded.reference_value,
-                trade_policy = excluded.trade_policy,
-                death_behavior = excluded.death_behavior,
-                death_transform_item_id = excluded.death_transform_item_id,
-                shop_policy = excluded.shop_policy,
-                npc_buy_price = excluded.npc_buy_price,
-                npc_sell_price = excluded.npc_sell_price,
-                reclaim_policy = excluded.reclaim_policy,
-                reclaim_value = excluded.reclaim_value,
-                condition_policy_id = excluded.condition_policy_id,
-                repair_policy_id = excluded.repair_policy_id,
-                runtime_enabled = excluded.runtime_enabled,
-                updated_at = now();
+            on conflict (item_id) do nothing;
+            """ : """
+            update item_definitions set
+                item_name = @item_name,
+                icon_texture_path = @icon_texture_path,
+                stackable = @stackable,
+                equipment_slot_id = @equipment_slot_id,
+                two_handed = @two_handed,
+                required_strength = @required_strength,
+                reference_value = @reference_value,
+                trade_policy = @trade_policy,
+                death_behavior = @death_behavior,
+                death_transform_item_id = @death_transform_item_id,
+                shop_policy = @shop_policy,
+                npc_buy_price = @npc_buy_price,
+                npc_sell_price = @npc_sell_price,
+                reclaim_policy = @reclaim_policy,
+                reclaim_value = @reclaim_value,
+                condition_policy_id = @condition_policy_id,
+                repair_policy_id = @repair_policy_id,
+                runtime_enabled = @runtime_enabled,
+                updated_at = now()
+            where item_id = @item_id;
             """;
         await using (var command = new NpgsqlCommand(sql, connection, transaction))
         {
@@ -534,7 +533,8 @@ public sealed class UnifiedItemRepository : IUnifiedItemRepository
             command.Parameters.Add("reclaim_value", NpgsqlDbType.Bigint).Value = (object?)draft.EconomyLifecycle.ReclaimValue ?? DBNull.Value;
             AddNullableText(command, "condition_policy_id", draft.EconomyLifecycle.ConditionPolicyId);
             AddNullableText(command, "repair_policy_id", draft.EconomyLifecycle.RepairPolicyId);
-            await command.ExecuteNonQueryAsync(cancellationToken);
+            if (await command.ExecuteNonQueryAsync(cancellationToken) != 1)
+                throw new UnifiedItemConcurrencyException(itemId, existing?.UpdatedAtUtc);
         }
 
         await ReplaceConsumableAsync(connection, transaction, itemId, draft.ConsumableBehavior, cancellationToken);
@@ -2081,13 +2081,13 @@ public sealed class UnifiedItemNotFoundException : Exception
 
 public sealed class UnifiedItemConcurrencyException : Exception
 {
-    public UnifiedItemConcurrencyException(string itemId, DateTimeOffset currentUpdatedAtUtc)
+    public UnifiedItemConcurrencyException(string itemId, DateTimeOffset? currentUpdatedAtUtc)
         : base($"Item '{itemId}' changed after it was loaded. Reload it before saving.")
     {
         CurrentUpdatedAtUtc = currentUpdatedAtUtc;
     }
 
-    public DateTimeOffset CurrentUpdatedAtUtc { get; }
+    public DateTimeOffset? CurrentUpdatedAtUtc { get; }
 }
 
 public sealed class UnifiedItemPublishedDeleteException : Exception

@@ -1,3 +1,5 @@
+using Microsoft.AspNetCore.Http;
+using MMO.ContentStudio.AuthoringHost.Http;
 using Microsoft.Extensions.Logging.Abstractions;
 using MMO.ContentStudio.AuthoringHost.Contracts;
 using MMO.ContentStudio.AuthoringHost.Persistence;
@@ -77,11 +79,11 @@ public sealed class DialogueAuthoringServiceTests
 
         var preview = await service.PreviewAsync(
             DialogueId,
-            ToPreviewRequest(DialogueTestData.ValidDraft(), "save_draft"),
+            ToPreviewRequest(DialogueTestData.ValidDraft(), "save_draft") with { CreateNew = true },
             TestContext.Current.CancellationToken);
         var created = await service.SaveDraftAsync(
             DialogueId,
-            ToMutationRequest(DialogueTestData.ValidDraft(), preview.Value!.PreviewSignature),
+            ToMutationRequest(DialogueTestData.ValidDraft(), preview.Value!.PreviewSignature) with { CreateNew = true },
             TestContext.Current.CancellationToken);
         var createdAt = created.Value!.Dialogue.UpdatedAtUtc;
 
@@ -107,6 +109,27 @@ public sealed class DialogueAuthoringServiceTests
         AssertSucceeded(updated);
         Assert.Equal("Edited text.", updated.Value!.Dialogue.Nodes[0].Text);
         Assert.True(updated.Value.Dialogue.UpdatedAtUtc > createdAt);
+    }
+
+    [Fact]
+    public async Task DeletedDraftCannotBeRecreatedByADialogueEdit()
+    {
+        var repository = new InMemoryDialogueRepository();
+        repository.Put(Record(DialogueId, "Test NPC Greeting", "Draft"));
+        var service = CreateService(repository);
+        var token = TestContext.Current.CancellationToken;
+        var draft = DialogueTestData.ValidDraft(repository.Records[DialogueId].UpdatedAtUtc);
+        var preview = await service.PreviewAsync(DialogueId, ToPreviewRequest(draft, "save_draft"), token);
+        AssertSucceeded(preview);
+
+        repository.Records.Remove(DialogueId);
+        var stale = await service.SaveDraftAsync(DialogueId, ToMutationRequest(draft, preview.Value!.PreviewSignature), token);
+        Assert.Contains(stale.Errors, error => error.Code == "dialogue_version_conflict");
+        var response = AuthoringHttpResults.FromOperation(new DefaultHttpContext(), stale);
+        Assert.Equal(409, Assert.IsAssignableFrom<IStatusCodeHttpResult>(response).StatusCode);
+        var dropped = await service.PreviewAsync(DialogueId, ToPreviewRequest(draft with { ExpectedUpdatedAtUtc = null }, "save_draft"), token);
+        Assert.Contains(dropped.Errors, error => error.Code == "dialogue_version_conflict");
+        Assert.Empty(repository.Records);
     }
 
     [Fact]

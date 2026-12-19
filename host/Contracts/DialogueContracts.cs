@@ -146,7 +146,8 @@ public sealed record PreviewDialogueRequest(
     [property: JsonPropertyName("metadata_description")] string? MetadataDescription,
     [property: JsonPropertyName("notes")] string? Notes,
     [property: JsonPropertyName("expected_updated_at_utc")] DateTimeOffset? ExpectedUpdatedAtUtc,
-    [property: JsonPropertyName("target_operation")] string TargetOperation);
+    [property: JsonPropertyName("target_operation")] string TargetOperation,
+    [property: JsonPropertyName("create_new")] bool CreateNew = false);
 
 public sealed record PreviewDialoguePlaythroughRequest(
     [property: JsonPropertyName("draft")] DialogueDraft? Draft,
@@ -166,7 +167,8 @@ public sealed record DialogueMutationRequest(
     [property: JsonPropertyName("metadata_description")] string? MetadataDescription,
     [property: JsonPropertyName("notes")] string? Notes,
     [property: JsonPropertyName("expected_updated_at_utc")] DateTimeOffset? ExpectedUpdatedAtUtc,
-    [property: JsonPropertyName("preview_signature")] string? PreviewSignature);
+    [property: JsonPropertyName("preview_signature")] string? PreviewSignature,
+    [property: JsonPropertyName("create_new")] bool CreateNew = false);
 
 public sealed record DialogueLifecycleRequest(
     [property: JsonPropertyName("expected_updated_at_utc")] DateTimeOffset? ExpectedUpdatedAtUtc,

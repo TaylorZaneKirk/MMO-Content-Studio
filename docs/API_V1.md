@@ -147,6 +147,13 @@ or `delete`, returns exact logical changes, and returns one
 
 ### `PUT /api/v1/items/{itemId}/draft`
 
+For both item and dialogue drafts, send `create_new: true` and a null
+`expected_updated_at_utc` on preview and save only when starting a new record.
+Edits use `create_new: false` and the exact timestamp returned by the load.
+Omitting the flag cannot authorize creation. A missing edit target, stale
+version or occupied creation ID returns HTTP 409. Keep local edits and compare
+against the server before requesting another preview.
+
 Applies the same complete normalized draft that was previewed. The repository
 locks the root `item_definitions` row, replaces each submitted specialization
 collection, advances the root timestamp, reloads inside the transaction,
@@ -412,7 +419,7 @@ settlement path without mutating quest, inventory, or XP state.
 
 Creates a new Draft or replaces an existing saved aggregate. The request must
 include the same complete graph that was previewed plus `preview_signature`.
-Existing definitions also require `expected_updated_at_utc`.
+Use the same `create_new` and `expected_updated_at_utc` rules as item drafts above.
 
 Saving locks the root row, verifies the expected timestamp, writes root
 metadata, replaces entry points/nodes/choices transactionally, advances the root

@@ -9,6 +9,8 @@ public static class AuthoringHttpResults
     private static readonly HashSet<string> ConflictCodes = new(StringComparer.Ordinal)
     {
         "item_version_conflict",
+        "dialogue_version_conflict",
+        "dialogue_duplicate_id",
         "world_object_version_conflict",
         "wrong_authoring_workspace",
         "item_has_live_references",

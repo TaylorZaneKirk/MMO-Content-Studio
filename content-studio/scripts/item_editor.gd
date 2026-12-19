@@ -45,6 +45,7 @@ var _assets: Array = []
 var _asset_by_path: Dictionary = {}
 var _options: Dictionary = {}
 var _current_item: Dictionary = {}
+var _is_new := false
 var _is_loading := false
 var _reload_item_id := ""
 var _mutation_reload_pending := false
@@ -737,6 +738,7 @@ func _on_definition_received(payload: Dictionary) -> void:
 	_reload_item_id = ""
 	_cancel_paper_doll_drag()
 	_current_item = payload.duplicate(true)
+	_is_new = false
 	_rebuild_list()
 	_item_id.text = str(payload.get("item_id", ""))
 	_item_id.editable = false
@@ -803,6 +805,7 @@ func _on_mutation_completed(payload: Dictionary) -> void:
 	var item := payload.get("item", {}) as Dictionary
 	var item_id := str(item.get("item_id", _item_id.text))
 	_current_item = item.duplicate(true)
+	_is_new = false
 	_reload_item_id = item_id
 	_mutation_reload_pending = true
 	_updated.text = str(_current_item.get("updated_at_utc", _updated.text))
@@ -829,7 +832,7 @@ func _on_request_failed(operation: String, message: String, errors: Array) -> vo
 	_workspace_support.render_validation(_validation, errors)
 	_apply_button.disabled = true
 	if _has_error_code(errors, "item_version_conflict"):
-		_status.text = "Version conflict. Reload the item definition before applying changes."
+		_status.text = "Version conflict. Your edits are retained. Copy them before reloading. If deleted, use New to start a separate draft."
 	if _mutation_reload_pending and operation in ["items", "item"]:
 		_reload_item_id = ""
 		_mutation_reload_pending = false
@@ -872,6 +875,7 @@ func _start_new() -> void:
 	_reload_item_id = ""
 	_cancel_paper_doll_drag()
 	_current_item = {}
+	_is_new = true
 	_rebuild_list()
 	_has_persisted_equipped_visual = false
 	_appearance_defaults_initialized = false
@@ -957,6 +961,7 @@ func _payload() -> Dictionary:
 		"equipment": _equipment_payload() if _equipable.button_pressed else null,
 		"tool_capabilities": _collect_tool_capabilities(),
 		"economy_lifecycle": _economy_payload(),
+		"create_new": _is_new,
 		"expected_updated_at_utc": _current_item.get("updated_at_utc", null),
 		"preview_signature": null,
 	}
