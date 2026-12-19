@@ -1,6 +1,6 @@
 // One owner for Spell selection, spell mechanics and presentation, preview/apply and recovery.
 // The existing host service decides eligibility, dependencies and lifecycle transitions.
-import { createRequest, installNavigation } from './studio-common.js';
+import { createAssetChoice, createRequest, installNavigation } from './studio-common.js';
 const $ = id => document.getElementById(id);
 const clone = value => structuredClone(value);
 const state = { session: {}, options: [], definition: null, draft: null, base: null, id: '', version: null,
@@ -208,8 +208,11 @@ function renderMediaPicker(){
     const rows=state.mediaAssets[target.kind].filter(a=>`${a.display_name} ${a.resource_path}`.toLowerCase().includes(q));
     $('media-results').append(element('p',`${rows.length} matches. Showing up to 150; narrow the search to find more.`));
     for(const row of rows.slice(0,150)){
-        const pick=button('',()=>{if(state.pending||state.uncertain||target.revision!==state.editRevision)return;target.owner[target.key]=row.resource_path;$('media-dialog').close();render();});pick.append(element('strong',row.display_name),element('small',row.resource_path));
-        if(target.kind==='image'){const image=element('img');image.src=row.url;image.loading='lazy';image.alt='';image.width=48;image.height=48;pick.prepend(image);}
+        const pick=createAssetChoice(row,()=>{
+            if(state.pending||state.uncertain||target.revision!==state.editRevision)return;
+            target.owner[target.key]=row.resource_path;
+            $('media-dialog').close();render();
+        }, { showPath:true, image:target.kind==='image' });
         $('media-results').append(pick);
     }
 }

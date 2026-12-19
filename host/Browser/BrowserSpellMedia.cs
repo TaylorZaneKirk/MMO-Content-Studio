@@ -7,7 +7,6 @@ namespace MMO.ContentStudio.AuthoringHost.Browser;
 public sealed class BrowserSpellMedia(ItemAssetService assets)
 {
     private const string Prefix = "res://assets/";
-    private const int ImageLimit = 16 * 1024 * 1024;
     private const int AudioLimit = 32 * 1024 * 1024;
     private string? Root()
     {
@@ -45,11 +44,13 @@ public sealed class BrowserSpellMedia(ItemAssetService assets)
             foreach (var path in Directory.EnumerateFiles(root, "*", options).Order(StringComparer.OrdinalIgnoreCase))
             {
                 var resource = Prefix + Path.GetRelativePath(root, path).Replace('\\', '/');
-                if (Resolve(resource, audio) is null) continue;
+                if (Resolve(resource, audio) != path) continue;
                 var size = new FileInfo(path).Length;
-                if (size == 0 || size > (audio ? AudioLimit : ImageLimit)) continue;
+                if (audio && (size == 0 || size > AudioLimit)) continue;
+                var reason = audio ? null : BrowserPngAssets.UnavailableReason(size);
                 rows.Add(new { resource_path = resource, display_name = Path.GetFileName(path),
-                    url = "/studio/api/spells/" + (audio ? "audio" : "image") + "?resource=" + Uri.EscapeDataString(resource) });
+                    unavailable_reason = reason,
+                    url = reason is null ? "/studio/api/spells/" + (audio ? "audio" : "image") + "?resource=" + Uri.EscapeDataString(resource) : null });
             }
         }
         return new { assets = rows };
@@ -63,8 +64,9 @@ public sealed class BrowserSpellMedia(ItemAssetService assets)
             // Read the bounded snapshot that is validated and returned, rather than
             // validating a file then asking the response to reopen changed bytes.
             using var stream = File.OpenRead(path);
-            if (stream.Length < 12 || stream.Length > (audio ? AudioLimit : ImageLimit)) return Results.NotFound();
-            var bytes = new byte[(int)stream.Length];stream.ReadExactly(bytes);
+            var size = stream.Length;
+            if (size < 12 || size > (audio ? AudioLimit : BrowserPngAssets.MaximumBytes)) return Results.NotFound();
+            var bytes = new byte[(int)size];stream.ReadExactly(bytes);
             var type = Path.GetExtension(path).ToLowerInvariant();
             if (audio ? !ValidAudio(bytes, type) : !BrowserPngAssets.ValidPng(bytes)) return Results.NotFound();
             return Results.File(bytes, audio ? type switch { ".wav" => "audio/wav", ".ogg" => "audio/ogg", _ => "audio/mpeg" } : "image/png", enableRangeProcessing: audio);

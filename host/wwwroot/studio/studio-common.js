@@ -44,3 +44,37 @@ export function installNavigation(hasWork, isBlocked, report) {
     document.addEventListener('focusout', () => queueMicrotask(updateKeyboardActions));
     route();
 }
+
+// The workspace owns the edit. Unavailable choices never request a preview or bind an action.
+export function createAssetChoice(asset, onSelect, { pending = false, showPath = false, image = true } = {}) {
+    const choice = document.createElement('button');
+    choice.type = 'button';
+    const name = document.createElement('strong');
+    name.textContent = asset.display_name;
+    choice.append(name);
+    if (showPath) {
+        const path = document.createElement('small');
+        path.textContent = asset.resource_path;
+        choice.append(path);
+    }
+    if (asset.unavailable_reason) {
+        choice.disabled = true;
+        choice.className = 'unavailable';
+        const reason = document.createElement('small');
+        reason.textContent = asset.unavailable_reason;
+        choice.append(reason);
+        return choice;
+    }
+    if (image) {
+        const preview = document.createElement('img');
+        preview.loading = 'lazy';
+        preview.alt = '';
+        preview.width = 48;
+        preview.height = 48;
+        preview.src = asset.url;
+        choice.prepend(preview);
+    }
+    choice.disabled = pending;
+    choice.addEventListener('click', onSelect);
+    return choice;
+}

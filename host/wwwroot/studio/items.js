@@ -1,4 +1,4 @@
-import { createRequest, installNavigation } from './studio-common.js';
+import { createAssetChoice, createRequest, installNavigation } from './studio-common.js';
 // One owner for item selection, editing, preview and apply. Backend services retain all domain decisions.
 const $ = id => document.getElementById(id);
 const clone = value => structuredClone(value);
@@ -19,7 +19,7 @@ function changed() {
 }
 function busy(value) {
     state.pending = value; $('form-fields').disabled = value;
-    for (const tile of $('asset-grid').querySelectorAll('button')) tile.disabled = value;
+    for (const tile of $('asset-grid').querySelectorAll('button:not(.unavailable)')) tile.disabled = value;
     updateActions();
 }
 function updateActions() {
@@ -458,8 +458,14 @@ async function openAssets() {
 function renderAssets() {
     $('asset-grid').replaceChildren();const query=$('asset-search').value.toLowerCase();
     const matches=state.assets.filter(asset=>`${asset.display_name} ${asset.resource_path}`.toLowerCase().includes(query));
-    for(const asset of matches){const tile=button(asset.display_name,()=>{if(state.pending)return;state.draft.icon_texture_path=asset.resource_path;$('asset-dialog').close();render();});
-        tile.disabled=state.pending;const image=element('img');image.src=asset.url;image.alt='';image.loading='lazy';tile.prepend(image);$('asset-grid').append(tile);}
+    for(const asset of matches){
+        const tile=createAssetChoice(asset,()=>{
+            if(state.pending)return;
+            state.draft.icon_texture_path=asset.resource_path;
+            $('asset-dialog').close();render();
+        }, { pending:state.pending });
+        $('asset-grid').append(tile);
+    }
     if(!matches.length)$('asset-grid').append(element('p','No matching PNGs.','muted'));
 }
 async function upload() {

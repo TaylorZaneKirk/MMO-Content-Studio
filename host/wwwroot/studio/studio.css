@@ -804,3 +804,15 @@ a.workspace-link { text-decoration:none; min-height:44px; padding:10px 14px; bor
 .environment-page .error{color:#a63a32}.environment-scope{line-height:1.6}
 @media(max-width:1000px){.environment-grid{grid-template-columns:1fr}}
 @media(max-width:800px){.environment-shell{display:block}.environment-catalogs{grid-template-columns:1fr}.environment-card{padding:18px}.environment-page .editor-heading{align-items:stretch;flex-direction:column}.environment-page #refresh{width:100%}}
+
+button.unavailable:disabled {
+    opacity:1;
+    background:var(--soft);
+}
+button.unavailable small:last-child {
+    display:block;
+    margin-top:5px;
+    color:var(--error);
+    font-size:12px;
+    font-weight:600;
+}

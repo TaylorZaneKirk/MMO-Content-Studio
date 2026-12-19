@@ -7,9 +7,17 @@ using MMO.ContentStudio.AuthoringHost.Services;
 
 namespace MMO.ContentStudio.AuthoringHost.Browser;
 
-public partial class BrowserPngAssets(ItemAssetService assets, string readFolder, string uploadFolder, string imageEndpoint)
+public partial class BrowserPngAssets(ItemAssetService assets, string readFolder, string uploadFolder, string imageEndpoint, bool showAvailability = false)
 {
-    private const int MaximumBytes = 16 * 1024 * 1024;
+    internal const int MaximumBytes = 16 * 1024 * 1024;
+    // Catalogs check size only. Serving still checks the current file independently.
+    internal static string? UnavailableReason(long size)
+    {
+        if (size == 0) return "PNG is empty.";
+        if (size > MaximumBytes) return $"PNG exceeds the {MaximumBytes / (1024 * 1024)} MiB preview limit.";
+        return null;
+    }
+
     private string Prefix => "res://assets/" + (readFolder.Length == 0 ? "" : readFolder + "/");
     private string UploadPrefix => "res://assets/" + uploadFolder + "/";
 
@@ -60,16 +68,19 @@ public partial class BrowserPngAssets(ItemAssetService assets, string readFolder
             foreach (var path in Directory.EnumerateFiles(root, "*.png", options).Order(StringComparer.OrdinalIgnoreCase))
             {
                 var resource = Prefix + Path.GetRelativePath(root, path).Replace('\\', '/');
-                if (Resolve(resource) is not null) entries.Add(Entry(resource));
+                if (Resolve(resource) != path) continue;
+                var reason = showAvailability ? UnavailableReason(new FileInfo(path).Length) : null;
+                entries.Add(Entry(resource, reason));
             }
         }
         return new { assets = entries };
     }
-    private object Entry(string resource) => new
+    private object Entry(string resource, string? reason = null) => new
     {
         resource_path = resource,
         display_name = Path.GetFileNameWithoutExtension(resource).Replace('_', ' '),
-        url = imageEndpoint + "?resource=" + Uri.EscapeDataString(resource)
+        unavailable_reason = reason,
+        url = reason is null ? imageEndpoint + "?resource=" + Uri.EscapeDataString(resource) : null
     };
     public IResult Image(string resource)
     {
