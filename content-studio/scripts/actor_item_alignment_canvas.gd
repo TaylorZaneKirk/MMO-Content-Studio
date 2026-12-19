@@ -71,10 +71,6 @@ func set_zoom_scale(scale: float) -> void:
 	queue_redraw()
 
 
-func actor_source_bounds() -> Rect2:
-	return Rect2(Vector2.ZERO, Vector2(_actor_size))
-
-
 func fit_content_size() -> Vector2:
 	return _composition_bounds.size
 
