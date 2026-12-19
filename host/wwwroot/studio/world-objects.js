@@ -3,7 +3,7 @@
 import { createRequest, installNavigation } from './studio-common.js';
 const $ = id => document.getElementById(id);
 const clone = value => structuredClone(value);
-const state = { session: {}, options: [], definition: null, draft: null, base: null, id: '', version: null,
+const state = { session: {}, options: null, definition: null, draft: null, base: null, id: '', version: null,
     preview: null, pending: false, uncertain: false, remote: undefined, editRevision: 0, loadRevision: 0,
     searchRevision: 0, optionsRevision: 0, artTarget: null, assets: [], assetRevision: 0, frame: -1, playing: false, zoom: 1 };
 const fields = new Map();
@@ -24,7 +24,7 @@ function busy(value) { state.pending = value; updateActions(); }
 function updateActions() {
     const locked = state.pending || state.uncertain || !state.draft;
     $('form-fields').disabled = state.pending || state.uncertain;
-    $('new-object').disabled = state.pending || state.uncertain;
+    $('new-object').disabled = state.pending || state.uncertain || !state.options;
     $('operation').disabled = locked;
     $('preview').disabled = locked || !state.session.can_edit;
     $('apply').disabled = locked || !state.preview?.valid || !state.session.can_edit;
@@ -59,12 +59,47 @@ function updateSession() {
         : 'Trusted home LAN · anyone on the allowed network can view, upload, edit, publish and delete content. No individual sign-in.';
     updateActions();
 }
+function validDefaults(d) {
+    const dimension = value => Number.isInteger(value) && value > 0 && value <= 2147483647;
+    const positive = value => Number.isFinite(value) && value > 0;
+    const asset = path => typeof path === 'string' && path.startsWith('res://assets/') && !path.includes('..');
+    const png = path => asset(path) && path.toLowerCase().endsWith('.png');
+    // The host starts the base texture at an artwork directory, before a PNG is chosen.
+    if (typeof d?.display_name !== 'string' || !d.display_name.trim() || typeof d.blocks_movement !== 'boolean'
+        || !dimension(d.footprint_width_tiles) || !dimension(d.footprint_height_tiles)
+        || !dimension(d.source_width) || !dimension(d.source_height)
+        || !Number.isFinite(d.visual_anchor_offset_x) || !Number.isFinite(d.visual_anchor_offset_y)
+        || !positive(d.visual_render_scale) || !asset(d.visual_texture_path)
+        || !(d.visual_texture_path.endsWith('/') || png(d.visual_texture_path))) return false;
+
+    if (!Array.isArray(d.visual_animation_frames) || !d.visual_animation_frames.every(png)) return false;
+    if (d.visual_animation_fps === null ? d.visual_animation_frames.length > 0 : !positive(d.visual_animation_fps)) return false;
+
+    if (!Array.isArray(d.public_interactions)) return false;
+    const ids = new Set();
+    for (const row of d.public_interactions) {
+        if (typeof row?.action_id !== 'string' || !/^[a-z][a-z0-9_]*$/.test(row.action_id) || ids.has(row.action_id)
+            || typeof row.label !== 'string' || !row.label.trim() || typeof row.is_default !== 'boolean') return false;
+        ids.add(row.action_id);
+    }
+    return d.public_interactions.filter(row => row.is_default).length <= 1;
+}
 async function loadOptions() {
     const revision = ++state.optionsRevision;
+    state.options = null;
+    $('defaults-status').textContent = 'Loading new object defaults…';
+    updateActions();
     try {
         const result = await request('/world-objects/options');
-        if (revision === state.optionsRevision) state.options = result;
-    } catch (error) { if (revision === state.optionsRevision) notice(`Defaults unavailable: ${error.message} Refresh to retry.`, true); }
+        if (revision !== state.optionsRevision) return;
+        if (!validDefaults(result?.defaults)) throw new Error('Studio returned missing or invalid defaults.');
+        state.options = result;
+        $('defaults-status').textContent = '';
+        updateActions();
+    } catch (error) {
+        if (revision !== state.optionsRevision) return;
+        $('defaults-status').textContent = `New object unavailable: ${error.message} Use Refresh to retry.`;
+    }
 }
 async function search() {
     const revision = ++state.searchRevision; $('catalog-count').textContent = 'Loading…';
@@ -104,12 +139,10 @@ function adopt(definition) {
     $('reconcile').hidden = true; $('operation').value = 'save_draft'; render();
 }
 function newObject() {
-    if (!mayReplace()) return;
+    if (!state.options || !mayReplace()) return;
     state.loadRevision++; state.definition = null; state.id = ''; state.version = null; state.base = null;
     state.uncertain = false; state.remote = undefined;
-    state.draft = clone(state.options.defaults || { display_name: '', blocks_movement: false, footprint_width_tiles: 1, footprint_height_tiles: 1,
-        visual_texture_path: '', source_width: 32, source_height: 32, visual_anchor_offset_x: 0, visual_anchor_offset_y: 0,
-        visual_render_scale: 1, visual_animation_fps: null, public_interactions: [], visual_animation_frames: [] });
+    state.draft = clone(state.options.defaults);
     $('operation').value = 'save_draft'; $('reconcile').hidden = true; render(); location.hash = 'detail';
     notice('Choose a stable World Object ID, then choose artwork and interactions. Preview before saving.');
 }
