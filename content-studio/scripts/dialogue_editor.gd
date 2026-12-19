@@ -57,6 +57,9 @@ var _notes: TextEdit
 var _entry_points: VBoxContainer
 var _add_entry_button: Button
 var _graph: GraphEdit
+var _graph_nodes: Dictionary[StringName, GraphNode] = {}
+# Match DialogueDomainRules.IsStableId for locally authored targets.
+var _stable_id_pattern := RegEx.create_from_string("^[a-z][a-z0-9]*(_[a-z0-9]+)*$")
 var _node_title: Label
 var _node_id: LineEdit
 var _node_type: OptionButton
@@ -153,6 +156,7 @@ func _build_ui() -> void:
 	focus_button.pressed.connect(_focus_graph_node)
 	graph_toolbar.add_child(focus_button)
 	_graph = GraphEdit.new()
+	_graph.right_disconnects = true
 	_graph.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_graph.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_graph.custom_minimum_size = Vector2(0, 220)
@@ -557,7 +561,6 @@ func _apply() -> void:
 
 func _payload() -> Dictionary:
 	_sync_selected_node_from_form()
-	_sync_graph_connections_to_draft()
 	return {
 		"display_name": _display_name.text,
 		"schema_version": int(_schema_version.value),
@@ -723,6 +726,13 @@ func _add_node(node_type: String) -> void:
 	if not _form_editable:
 		return
 	_sync_selected_node_from_form()
+	if node_type == NODE_TYPE_PLAYER_CHOICE:
+		_choose_new_choice_target({})
+		return
+	_append_node(node_type, [])
+
+
+func _append_node(node_type: String, choices: Array) -> void:
 	var nodes := _current_dialogue.get("nodes", []) as Array
 	var node_id := _unique_node_id(node_type)
 	nodes.append({
@@ -735,14 +745,7 @@ func _add_node(node_type: String) -> void:
 		"canvas_x": 80 + (nodes.size() * 80),
 		"canvas_y": 80 + (nodes.size() * 35),
 		"editor_notes": "",
-		"choices": [] if node_type != NODE_TYPE_PLAYER_CHOICE else [{
-			"choice_id": "choice_1",
-			"text": "Continue",
-			"target_node_id": "",
-			"choice_order": 0,
-			"conditions": [],
-			"effects": [],
-		}],
+		"choices": choices,
 	})
 	_current_dialogue["nodes"] = nodes
 	_selected_node_id = node_id
@@ -815,6 +818,7 @@ func _delete_selected_node() -> void:
 
 
 func _rebuild_graph() -> void:
+	_graph_nodes.clear()
 	for child in _graph.get_children():
 		if child is not GraphNode:
 			continue
@@ -828,7 +832,10 @@ func _rebuild_graph() -> void:
 			continue
 		var node := variant as Dictionary
 		var graph_node := GraphNode.new()
-		graph_node.name = str(node.get("node_id", "node"))
+		# A queued signal from a retired view must never address a reused port.
+		graph_node.name = "dialogue_%s" % graph_node.get_instance_id()
+		graph_node.set_meta("draft", node)
+		_graph_nodes[graph_node.name] = graph_node
 		graph_node.title = "%s  [%s]" % [str(node.get("node_id", "node")), _node_type_label(str(node.get("node_type", "")))]
 		graph_node.position_offset = Vector2(float(node.get("canvas_x", 0)), float(node.get("canvas_y", 0)))
 		graph_node.resizable = false
@@ -838,7 +845,14 @@ func _rebuild_graph() -> void:
 		summary.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		summary.custom_minimum_size = Vector2(GRAPH_NODE_SUMMARY_WIDTH, 0)
 		graph_node.add_child(summary)
-		graph_node.set_slot(0, true, 0, Color(0.42, 0.7, 0.9), str(node.get("node_type", "")) != NODE_TYPE_END, 0, Color(0.85, 0.67, 0.35))
+		graph_node.set_slot(0, true, 0, Color(0.42, 0.7, 0.9), false, 0, Color.WHITE)
+		match node.get("node_type"):
+			NODE_TYPE_SPEAKER_TEXT:
+				_add_graph_output(graph_node, node, {})
+			NODE_TYPE_PLAYER_CHOICE:
+				for choice in node.get("choices", []):
+					if choice is Dictionary:
+						_add_graph_output(graph_node, node, choice)
 		if graph_node.has_signal("position_offset_changed"):
 			graph_node.connect("position_offset_changed", Callable(self, "_on_graph_node_moved").bind(graph_node.name))
 		if not _graph.has_signal("node_selected") and graph_node.has_signal("selected"):
@@ -849,130 +863,129 @@ func _rebuild_graph() -> void:
 	_connect_graph_nodes()
 
 
+func _add_graph_output(graph_node: GraphNode, node: Dictionary, choice: Dictionary) -> void:
+	var row := _label("Next")
+	var target := _nullable_string(node.get("next_node_id"))
+	if node.get("node_type") == NODE_TYPE_PLAYER_CHOICE:
+		var choice_id := str(choice.get("choice_id", ""))
+		row.text = "%s — %s" % [choice_id, choice.get("text", "")]
+		row.set_meta("choice_id", choice_id)
+		row.set_meta("choice", choice)
+		target = _nullable_string(choice.get("target_node_id"))
+		if not _valid_target(_find_node(target)):
+			row.text += " (choose a target)"
+	row.set_meta("target", target)
+	row.set_meta("previous_target", _find_node(target))
+	graph_node.add_child(row)
+	graph_node.set_slot(row.get_index(), false, 0, Color.WHITE, true, 0, Color(0.85, 0.67, 0.35))
+
+
 func _connect_graph_nodes() -> void:
-	for node_variant in _current_dialogue.get("nodes", []) as Array:
-		if node_variant is not Dictionary:
-			continue
-		var node := node_variant as Dictionary
-		if str(node.get("node_type", "")) == NODE_TYPE_END:
-			continue
-		var from_node := str(node.get("node_id", ""))
-		var next_node := str(node.get("next_node_id", ""))
-		if not next_node.is_empty():
-			_connect_graph_node(from_node, next_node)
-		for choice_variant in node.get("choices", []) as Array:
-			if choice_variant is Dictionary:
-				var target := str((choice_variant as Dictionary).get("target_node_id", ""))
-				if not target.is_empty():
-					_connect_graph_node(from_node, target)
+	var by_id := {}
+	for graph_node in _graph_nodes.values():
+		by_id[graph_node.get_meta("draft").node_id] = graph_node.name
+	for graph_node in _graph_nodes.values():
+		# A hidden tab has no port layout yet. Count only enabled outputs,
+		# in the same order GraphEdit will use when the tab becomes visible.
+		var port := 0
+		for row in graph_node.get_children():
+			if not graph_node.is_slot_enabled_right(row.get_index()):
+				continue
+			var target: String = row.get_meta("target")
+			if by_id.has(target):
+				_graph.connect_node(graph_node.name, port, by_id[target], 0)
+			port += 1
 
 
-func _connect_graph_node(from_node: String, to_node: String) -> void:
-	if _graph.has_method("connect_node") and _has_node_id(from_node) and _has_node_id(to_node):
-		var result = _graph.call("connect_node", from_node, 0, to_node, 0)
-		if result != OK and result != ERR_ALREADY_EXISTS:
-			return
+func _graph_node_id(node_name: StringName) -> String:
+	if not _graph_nodes.has(node_name):
+		return ""
+	return _graph_nodes[node_name].get_meta("draft").node_id
 
 
 func _on_connection_request(from_node: StringName, from_port: int, to_node: StringName, to_port: int) -> void:
-	var from_node_id := str(from_node)
-	var to_node_id := str(to_node)
-	var sync_result := _sync_selected_node_from_form()
-	from_node_id = _remap_graph_node_id_after_form_sync(from_node_id, sync_result)
-	to_node_id = _remap_graph_node_id_after_form_sync(to_node_id, sync_result)
-	var node := _find_node(from_node_id)
-	if node.is_empty():
-		CONTENT_STUDIO_LOGGER.debug("Dialogue graph connection requested for missing source node", {
-			"from_node": from_node_id,
-			"from_port": from_port,
-			"to_node": to_node_id,
-			"to_port": to_port,
-		})
-		return
-	var node_type := str(node.get("node_type", ""))
-	var changed_field := "next_node_id"
-	var previous_target := _nullable_string(node.get("next_node_id", null))
-	if node_type == NODE_TYPE_PLAYER_CHOICE:
-		var choices := node.get("choices", []) as Array
-		if choices.is_empty():
-			changed_field = "choices[0].target_node_id"
-			previous_target = ""
-			choices.append({
-				"choice_id": "choice_1",
-				"text": "Continue",
-				"target_node_id": to_node_id,
-				"choice_order": 0,
-				"conditions": [],
-				"effects": [],
-			})
-		else:
-			changed_field = "choices[0].target_node_id"
-			previous_target = str((choices[0] as Dictionary).get("target_node_id", ""))
-			(choices[0] as Dictionary)["target_node_id"] = to_node_id
-		node["choices"] = choices
-	else:
-		node["next_node_id"] = to_node_id
-	CONTENT_STUDIO_LOGGER.debug("Dialogue graph connection requested", {
-		"changed_field": changed_field,
-		"from_node": from_node_id,
-		"from_port": from_port,
-		"new_target": to_node_id,
-		"node_type": node_type,
-		"previous_target": previous_target,
-		"to_node": to_node_id,
-		"to_port": to_port,
-	})
-	_rebuild_graph()
-	_load_selected_node()
-	_on_form_changed()
+	_edit_graph_link(from_node, from_port, to_node, to_port, false)
 
 
 func _on_disconnection_request(from_node: StringName, from_port: int, to_node: StringName, to_port: int) -> void:
-	var from_node_id := str(from_node)
-	var to_node_id := str(to_node)
-	var sync_result := _sync_selected_node_from_form()
-	from_node_id = _remap_graph_node_id_after_form_sync(from_node_id, sync_result)
-	to_node_id = _remap_graph_node_id_after_form_sync(to_node_id, sync_result)
-	var node := _find_node(from_node_id)
-	if node.is_empty():
-		CONTENT_STUDIO_LOGGER.debug("Dialogue graph disconnection requested for missing source node", {
-			"from_node": from_node_id,
-			"from_port": from_port,
-			"to_node": to_node_id,
-			"to_port": to_port,
-		})
+	_edit_graph_link(from_node, from_port, to_node, to_port, true)
+
+
+func _edit_graph_link(from_node: StringName, from_port: int, to_node: StringName, to_port: int, disconnecting: bool) -> void:
+	if not _form_editable or _is_loading or not _graph_nodes.has(from_node) or not _graph_nodes.has(to_node):
 		return
-	var cleared_fields: Array[String] = []
-	if str(node.get("next_node_id", "")) == to_node_id:
-		node["next_node_id"] = null
-		cleared_fields.append("next_node_id")
-	for choice_variant in node.get("choices", []) as Array:
-		if choice_variant is Dictionary and str((choice_variant as Dictionary).get("target_node_id", "")) == str(to_node):
-			(choice_variant as Dictionary)["target_node_id"] = ""
-			cleared_fields.append("choice.target_node_id")
-	CONTENT_STUDIO_LOGGER.debug("Dialogue graph disconnection requested", {
-		"cleared": not cleared_fields.is_empty(),
-		"cleared_fields": ", ".join(cleared_fields),
-		"from_node": from_node_id,
-		"from_port": from_port,
-		"node_type": str(node.get("node_type", "")),
-		"to_node": to_node_id,
-		"to_port": to_port,
-	})
+	var source := _graph_nodes[from_node]
+	var destination := _graph_nodes[to_node]
+	if from_port < 0 or from_port >= source.get_output_port_count() or to_port != 0 or destination.get_input_port_count() != 1:
+		return
+	var row := source.get_child(source.get_output_port_slot(from_port))
+	var node: Dictionary = source.get_meta("draft")
+	var target: Dictionary = destination.get_meta("draft")
+	var choice: Dictionary = row.get_meta("choice", {})
+	var expected: String = row.get_meta("target")
+	var previous_target: Dictionary = row.get_meta("previous_target")
+	if not previous_target.is_empty():
+		if not _is_current_node(previous_target):
+			return
+		expected = previous_target.node_id
+	if not _is_current_node(node) or not _is_current_node(target):
+		return
+	if disconnecting and (expected != target.node_id or not _graph.is_node_connected(from_node, from_port, to_node, to_port)):
+		return
+	if row.has_meta("choice_id") and (choice.is_empty() or choice.get("choice_id") != row.get_meta("choice_id")):
+		return
+	_set_link_target(node, choice, {} if disconnecting else target, expected)
+
+
+# Inspector and graph edits share one draft mutation. A rename updates the same
+# dictionaries in place. A removed node or choice with a reused ID is a different record.
+func _set_link_target(node: Dictionary, choice: Dictionary, target: Dictionary, expected: String) -> void:
+	if not _form_editable or _is_loading or node.is_empty():
+		return
+	var sync_result := _sync_selected_node_from_form()
+	expected = _remap_graph_node_id_after_form_sync(expected, sync_result)
+	if not _is_current_node(node):
+		return
+	var target_id := str(target.get("node_id", ""))
+	if not target.is_empty() and not _valid_target(target):
+		_status.text = "Choose an existing node with a valid ID."
+		return
+	if choice.is_empty():
+		if node.node_type != NODE_TYPE_SPEAKER_TEXT or _nullable_string(node.get("next_node_id")) != expected:
+			return
+		node["next_node_id"] = _optional_payload(target_id)
+	else:
+		if node.node_type != NODE_TYPE_PLAYER_CHOICE or _nullable_string(choice.get("target_node_id")) != expected:
+			return
+		var choice_id := str(choice.get("choice_id", "")).strip_edges()
+		var matches := 0
+		for candidate in node.choices:
+			if candidate is Dictionary and candidate.get("choice_id") == choice_id:
+				if not is_same(candidate, choice):
+					_status.text = "Give each choice a unique ID before connecting it."
+					return
+				matches += 1
+		if _stable_id_pattern.search(choice_id) == null or matches != 1:
+			_status.text = "Give the choice a unique ID using lowercase letters, numbers and underscores."
+			return
+		choice["target_node_id"] = target_id
+	_rebuild_entry_points()
 	_rebuild_graph()
 	_load_selected_node()
 	_on_form_changed()
+	if not choice.is_empty() and target_id.is_empty():
+		_status.text = "Choose a target for choice '%s' before saving." % choice.choice_id
+	else:
+		_status.text = "Updated the dialogue link in the draft."
 
 
 func _on_delete_nodes_request(nodes: Array) -> void:
 	if not nodes.is_empty():
-		var sync_result := _sync_selected_node_from_form()
-		_selected_node_id = _remap_graph_node_id_after_form_sync(str(nodes[0]), sync_result)
-		_delete_selected_node()
+		_on_graph_node_delete_requested(nodes[0])
 
 
 func _on_graph_node_selected(node_name: StringName) -> void:
-	_pending_graph_node_selection = str(node_name)
+	_pending_graph_node_selection = _graph_node_id(node_name)
 	if _graph_selection_update_queued:
 		return
 	_graph_selection_update_queued = true
@@ -982,7 +995,7 @@ func _on_graph_node_selected(node_name: StringName) -> void:
 func _on_graph_edit_node_selected(node: Node) -> void:
 	if node is not GraphNode:
 		return
-	_select_graph_node(str(node.name))
+	_select_graph_node(_graph_node_id(node.name))
 
 
 func _apply_graph_node_selection() -> void:
@@ -1010,7 +1023,7 @@ func _selected_graph_node_id() -> String:
 			continue
 		var graph_node := child as GraphNode
 		if bool(graph_node.get("selected")):
-			selected_ids.append(str(graph_node.name))
+			selected_ids.append(_graph_node_id(graph_node.name))
 	if _pending_graph_node_selection in selected_ids:
 		return _pending_graph_node_selection
 	if selected_ids.size() == 1:
@@ -1019,20 +1032,21 @@ func _selected_graph_node_id() -> String:
 
 
 func _on_graph_node_moved(node_name: StringName) -> void:
-	var sync_result := _sync_selected_node_from_form()
-	var node_id := _remap_graph_node_id_after_form_sync(str(node_name), sync_result)
-	var node := _find_node(node_id)
-	var graph_node := _graph.get_node_or_null(str(node_name)) as GraphNode
-	if node.is_empty() or graph_node == null:
+	if not _graph_nodes.has(node_name):
 		return
+	_sync_selected_node_from_form()
+	var graph_node := _graph_nodes[node_name]
+	var node: Dictionary = graph_node.get_meta("draft")
 	node["canvas_x"] = graph_node.position_offset.x
 	node["canvas_y"] = graph_node.position_offset.y
 	_on_form_changed()
 
 
 func _on_graph_node_delete_requested(node_name: StringName) -> void:
-	var sync_result := _sync_selected_node_from_form()
-	_selected_node_id = _remap_graph_node_id_after_form_sync(str(node_name), sync_result)
+	if not _graph_nodes.has(node_name):
+		return
+	_sync_selected_node_from_form()
+	_selected_node_id = _graph_node_id(node_name)
 	_delete_selected_node()
 
 
@@ -1078,7 +1092,8 @@ func _sync_selected_node_from_form() -> Dictionary:
 	node["node_type"] = selected_node_type
 	node["speaker"] = _optional_payload(_speaker.text)
 	node["text"] = _optional_payload(_text.text)
-	_apply_node_type_transition_shape(node)
+	if previous_node_type != selected_node_type:
+		_apply_node_type_transition_shape(node)
 	node["dismissible"] = _dismissible.button_pressed
 	node["editor_notes"] = _optional_payload(_editor_notes.text)
 	var changed_fields: Array[String] = []
@@ -1122,62 +1137,6 @@ func _remap_graph_node_id_after_form_sync(node_id: String, sync_result: Dictiona
 	return node_id
 
 
-func _sync_graph_connections_to_draft() -> void:
-	if _graph == null or not _graph.has_method("get_connection_list"):
-		return
-	var speaker_next_nodes := {}
-	var existing_model_link_count := 0
-	for variant in _current_dialogue.get("nodes", []) as Array:
-		if variant is not Dictionary:
-			continue
-		var node := variant as Dictionary
-		if str(node.get("node_type", "")) == NODE_TYPE_SPEAKER_TEXT:
-			var next_node = _optional_variant_payload(node.get("next_node_id", null))
-			speaker_next_nodes[str(node.get("node_id", ""))] = next_node
-			if next_node != null:
-				existing_model_link_count += 1
-	var reported_connections := _graph.call("get_connection_list") as Array
-	var valid_connection_count := 0
-	var applied_visible_connection_count := 0
-	var ignored_visible_connection_count := 0
-	if reported_connections.is_empty() and existing_model_link_count > 0:
-		CONTENT_STUDIO_LOGGER.debug("Dialogue graph sync preserved model links without reported graph connections", {
-			"existing_model_links": existing_model_link_count,
-		})
-	for connection_variant in reported_connections:
-		if connection_variant is not Dictionary:
-			continue
-		var connection := connection_variant as Dictionary
-		var from_node_id := str(connection.get("from_node", ""))
-		var to_node_id := str(connection.get("to_node", ""))
-		if from_node_id.is_empty() or to_node_id.is_empty():
-			continue
-		if not _has_node_id(from_node_id) or not _has_node_id(to_node_id):
-			continue
-		valid_connection_count += 1
-		if speaker_next_nodes.has(from_node_id):
-			if speaker_next_nodes[from_node_id] == null or str(speaker_next_nodes[from_node_id]) != to_node_id:
-				speaker_next_nodes[from_node_id] = to_node_id
-				applied_visible_connection_count += 1
-		else:
-			ignored_visible_connection_count += 1
-	if not reported_connections.is_empty():
-		CONTENT_STUDIO_LOGGER.debug("Dialogue graph sync observed reported connections", {
-			"applied_visible_connections": applied_visible_connection_count,
-			"existing_model_links": existing_model_link_count,
-			"ignored_visible_connections": ignored_visible_connection_count,
-			"reported_connections": reported_connections.size(),
-			"valid_connections": valid_connection_count,
-		})
-	for from_node_id in speaker_next_nodes.keys():
-		var node := _find_node(str(from_node_id))
-		if node.is_empty():
-			continue
-		node["next_node_id"] = speaker_next_nodes[from_node_id]
-	if speaker_next_nodes.has(_selected_node_id):
-		_select_option(_next_node, _nullable_string(speaker_next_nodes[_selected_node_id]))
-
-
 func _on_selected_node_changed(_value: Variant = null) -> void:
 	if _is_loading:
 		return
@@ -1189,51 +1148,94 @@ func _on_selected_node_changed(_value: Variant = null) -> void:
 
 
 func _on_node_type_selected() -> void:
-	var node := _find_node(_selected_node_id)
-	if node.is_empty():
-		return
-	node["node_type"] = _selected_metadata(_node_type)
-	_apply_node_type_transition_shape(node)
-	_rebuild_graph()
-	_load_selected_node()
-	_on_form_changed()
+	_on_selected_node_changed()
 
 
 func _apply_node_type_transition_shape(node: Dictionary) -> void:
-	var node_type := str(node.get("node_type", NODE_TYPE_SPEAKER_TEXT))
-	match node_type:
-		NODE_TYPE_END:
-			node["next_node_id"] = null
-			node["choices"] = []
-		NODE_TYPE_PLAYER_CHOICE:
-			node["next_node_id"] = null
-		_:
-			node["next_node_id"] = _optional_payload(_selected_metadata(_next_node))
-			node["choices"] = []
+	node["next_node_id"] = null
+	if node.node_type != NODE_TYPE_PLAYER_CHOICE:
+		node["choices"] = []
 
 
 func _on_next_node_selected() -> void:
-	_sync_selected_node_from_form()
-	_rebuild_graph()
-	_on_form_changed()
+	var node := _find_node(_selected_node_id)
+	_set_inspector_target(node, {}, _next_node, _nullable_string(node.get("next_node_id")))
+
+
+func _set_inspector_target(node: Dictionary, choice: Dictionary, control: OptionButton, expected: String) -> void:
+	var target_id := _selected_metadata(control)
+	var target := _find_node(target_id)
+	if not target_id.is_empty() and target.is_empty():
+		_status.text = "Choose an existing target node."
+		return
+	_set_link_target(node, choice, target, expected)
 
 
 func _add_choice_to_selected_node() -> void:
+	_sync_selected_node_from_form()
 	var node := _find_node(_selected_node_id)
-	if node.is_empty():
+	if not node.is_empty():
+		_choose_new_choice_target(node)
+
+
+func _choose_new_choice_target(node: Dictionary) -> void:
+	var menu := PopupMenu.new()
+	menu.add_separator("Choose a target for the new choice")
+	for candidate in _current_dialogue.get("nodes", []):
+		if candidate is Dictionary and _valid_target(candidate):
+			menu.add_item(candidate.node_id)
+			menu.set_item_metadata(menu.item_count - 1, candidate)
+	if menu.item_count == 1:
+		menu.free()
+		_status.text = "Add a node with a valid ID before creating a choice."
 		return
-	node["node_type"] = NODE_TYPE_PLAYER_CHOICE
+	add_child(menu)
+	menu.index_pressed.connect(func(index: int): _add_choice(node, menu.get_item_metadata(index)))
+	menu.popup_hide.connect(menu.queue_free)
+	menu.popup_centered()
+
+
+func _valid_target(target: Dictionary) -> bool:
+	var node_id := str(target.get("node_id", ""))
+	var limits := _options.get("supported_limits", {}) as Dictionary
+	if limits.has("max_identifier_length") and node_id.length() > int(limits.max_identifier_length):
+		return false
+	return _stable_id_pattern.search(node_id) != null and _is_current_node(target)
+
+
+func _is_current_node(node: Dictionary) -> bool:
+	var found := false
+	for candidate in _current_dialogue.get("nodes", []):
+		if candidate is Dictionary and candidate.get("node_id") == node.get("node_id"):
+			if found or not is_same(candidate, node):
+				return false
+			found = true
+	return found
+
+
+func _add_choice(node: Dictionary, target: Dictionary) -> void:
+	if not _form_editable or not _valid_target(target):
+		_status.text = "Choose an existing node with a valid ID."
+		return
 	var choices := node.get("choices", []) as Array
-	var order := choices.size()
-	choices.append({
+	var choice := {
 		"choice_id": _unique_choice_id(node, "choice"),
-		"text": "",
-		"target_node_id": "",
-		"choice_order": order,
+		"text": "Continue",
+		"target_node_id": target.node_id,
+		"choice_order": choices.size(),
 		"conditions": [],
 		"effects": [],
-	})
+	}
+	if node.is_empty():
+		_append_node(NODE_TYPE_PLAYER_CHOICE, [choice])
+		return
+	if not is_same(_find_node(_selected_node_id), node):
+		return
+	node["node_type"] = NODE_TYPE_PLAYER_CHOICE
+	node["next_node_id"] = null
+	choices.append(choice)
 	node["choices"] = choices
+	_rebuild_entry_points()
 	_rebuild_graph()
 	_load_selected_node()
 	_on_form_changed()
@@ -1269,7 +1271,7 @@ func _rebuild_choices(node: Dictionary) -> void:
 		target.fit_to_longest_item = false
 		target.clip_text = true
 		_fill_node_options(target, str(choice.get("target_node_id", "")), "Choose target")
-		target.item_selected.connect(_on_choice_target_selected.bind(index, target))
+		target.item_selected.connect(_on_choice_target_selected.bind(node, choice, target))
 		row.add_child(target)
 		var remove := Button.new()
 		remove.text = "Remove Choice"
@@ -1284,6 +1286,7 @@ func _on_choice_id_changed(value: String, index: int) -> void:
 	if choice.is_empty():
 		return
 	choice["choice_id"] = value.strip_edges()
+	_rebuild_graph()
 	_on_form_changed()
 
 
@@ -1292,19 +1295,17 @@ func _on_choice_text_changed(value: String, index: int) -> void:
 	if choice.is_empty():
 		return
 	choice["text"] = value
-	_on_form_changed()
-
-
-func _on_choice_target_selected(_selected_index: int, index: int, target: OptionButton) -> void:
-	var choice := _choice_at(index)
-	if choice.is_empty():
-		return
-	choice["target_node_id"] = _selected_metadata(target)
 	_rebuild_graph()
 	_on_form_changed()
 
 
+func _on_choice_target_selected(_selected_index: int, node: Dictionary, choice: Dictionary, target: OptionButton) -> void:
+	if target.is_inside_tree():
+		_set_inspector_target(node, choice, target, _nullable_string(choice.get("target_node_id")))
+
+
 func _remove_choice(index: int) -> void:
+	_sync_selected_node_from_form()
 	var node := _find_node(_selected_node_id)
 	if node.is_empty():
 		return
@@ -2110,7 +2111,7 @@ func _set_node_controls_enabled(enabled: bool) -> void:
 	for control in [_text, _editor_notes]:
 		control.editable = enabled
 	_node_type.disabled = not enabled
-	_next_node.disabled = not enabled
+	_next_node.disabled = not enabled or _selected_metadata(_node_type) != NODE_TYPE_SPEAKER_TEXT
 	_dismissible.disabled = not enabled
 	_delete_node_button.disabled = not enabled
 	_add_choice_button.disabled = not enabled
@@ -2771,6 +2772,6 @@ func _clear_children(container: Node) -> void:
 func _focus_graph_node() -> void:
 	# Pan the viewport without changing authored node positions.
 	for child in _graph.get_children():
-		if child is GraphNode and str(child.name) == _selected_node_id:
+		if child is GraphNode and _graph_node_id(child.name) == _selected_node_id:
 			_graph.scroll_offset = child.position_offset * _graph.zoom - Vector2(24, 72)
 			return

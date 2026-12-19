@@ -37,19 +37,13 @@ class D3DialogueWorkspaceTests(unittest.TestCase):
             "disconnection_request",
             "node_selected",
             "_on_graph_edit_node_selected",
-            "_add_lifecycle_section(graph_content)",
-            '_add_heading(parent, "Dialogue Lifecycle", 16)',
+            "_add_lifecycle_section(inspector)",
+            '_add_heading(parent, "Review & apply", 20)',
             "func _add_operation_results_section",
             '_add_heading(parent, "Operation Results", 20)',
-            "func _sync_graph_connections_to_draft",
-            'if _graph == null or not _graph.has_method("get_connection_list"):',
-            '_graph.call("get_connection_list")',
-            'var next_node = _optional_variant_payload(node.get("next_node_id", null))',
-            'speaker_next_nodes[str(node.get("node_id", ""))] = next_node',
-            '"Dialogue graph connection requested"',
-            '"Dialogue graph disconnection requested"',
-            '"Dialogue graph sync preserved model links without reported graph connections"',
-            '"Dialogue graph sync observed reported connections"',
+            "func _set_link_target",
+            "get_output_port_slot(from_port)",
+            "func _edit_graph_link",
             "func _reset_playthrough_preview",
             "_reset_playthrough_preview()",
             '_add_operation("Delete Dialogue", "delete")',
@@ -84,6 +78,7 @@ class D3DialogueWorkspaceTests(unittest.TestCase):
         ):
             self.assertIn(token, editor)
 
+        self.assertNotIn("_sync_graph_connections_to_draft", editor)
         self.assertNotIn("HTTPRequest", editor)
         self.assertNotIn("AuthoringHttpTransport", editor)
 
