@@ -25,21 +25,21 @@ public sealed class MobAuthoringServiceTests
     }
 
     [Fact]
-    public async Task LoadPersistedCompositeOrcIncludesStaticRiggedPresentation()
+    public async Task LoadPersistedCompositeMigoIncludesStaticRiggedPresentation()
     {
         var repository = new InMemoryMobRepository();
         repository.Put(Record() with
         {
-            MobDefinitionId = "orc_001",
-            DisplayName = "Orc",
-            VisualTexturePath = "res://assets/maps/objects/mobs/orc.png",
-            SourceWidth = 160,
-            SourceHeight = 192,
+            MobDefinitionId = "migo_001",
+            DisplayName = "Migo",
+            VisualTexturePath = "res://assets/maps/objects/mobs/migo.png",
+            SourceWidth = 110,
+            SourceHeight = 92,
             VisualMode = ActorVisualModes.CompositeRig,
             CompositeVisual = new RiggedSpriteVisualDescriptor(
                 1,
                 "humanoid_v1",
-                "orc_v1",
+                null,
                 "fixed",
                 "S",
                 1,
@@ -47,13 +47,13 @@ public sealed class MobAuthoringServiceTests
         });
         var service = CreateService(repository, FindProjectClientAssetsRoot());
 
-        var loaded = await service.LoadAsync("orc_001", TestContext.Current.CancellationToken);
+        var loaded = await service.LoadAsync("migo_001", TestContext.Current.CancellationToken);
 
         AssertSucceeded(loaded);
         var preview = Assert.IsType<RiggedSpritePreviewDefinition>(loaded.Value!.RiggedSpritePreview);
-        Assert.EndsWith("maps/objects/mobs/orc.png", preview.BaseFilePath.Replace('\\', '/'), StringComparison.Ordinal);
-        Assert.Equal(160, preview.SourceWidth);
-        Assert.Equal(192, preview.SourceHeight);
+        Assert.EndsWith("maps/objects/mobs/migo.png", preview.BaseFilePath.Replace('\\', '/'), StringComparison.Ordinal);
+        Assert.Equal(110, preview.SourceWidth);
+        Assert.Equal(92, preview.SourceHeight);
         Assert.Equal("S", preview.Direction);
         Assert.Equal(1, preview.Frame);
         Assert.Equal("inventory_154_axe", Assert.Single(preview.Cosmetics).ItemId);

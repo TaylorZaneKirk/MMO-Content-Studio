@@ -119,7 +119,7 @@ func _ensure_ui() -> void:
 	context_grid.add_child(_rig_value)
 	context_grid.add_child(_label("Calibration ID"))
 	_calibration_id = LineEdit.new()
-	_calibration_id.placeholder_text = "orc_v1"
+	_calibration_id.placeholder_text = "actor_v1"
 	_calibration_id.text_changed.connect(_on_calibration_id_changed)
 	context_grid.add_child(_calibration_id)
 	context_grid.add_child(Label.new())
