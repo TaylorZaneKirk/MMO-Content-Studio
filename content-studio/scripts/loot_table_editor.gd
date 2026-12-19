@@ -5,6 +5,8 @@ const STUDIO_THEME := preload("res://scripts/studio_theme.gd")
 const SUPPORT_SCRIPT := preload("res://scripts/authoring_workspace_support.gd")
 
 var _support: AuthoringWorkspaceSupport = SUPPORT_SCRIPT.new()
+var _review := preload("res://scripts/authoring_preview.gd").new()
+var _preview_error := Label.new()
 var _client: AuthoringHostClient
 var _current_definition: Dictionary = {}
 var _catalog_rows: Dictionary = {}
@@ -32,6 +34,7 @@ func _ready() -> void:
 
 
 func open_resource(resource_id: String) -> void:
+	_clear_review()
 	_id_edit.text = resource_id
 	if not resource_id.strip_edges().is_empty():
 		_client.load_loot_table(resource_id)
@@ -124,11 +127,14 @@ func _build_ui() -> void:
 	for operation in [["Save as Draft", "save_draft"], ["Publish", "publish"], ["Disable", "disable"], ["Delete", "delete"]]:
 		_operation.add_item(operation[0])
 		_operation.set_item_metadata(_operation.item_count - 1, operation[1])
-	_operation.item_selected.connect(func(_index: int):
-		_support.clear_preview(_apply_button, _changes_container, _validation_container, "2. Apply changes"))
+	_review.setup(_apply_button, _operation, [_id_edit, _display_name_edit, _description_edit, _groups_edit])
+	_preview_error.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_preview_error.hide()
 	buttons.add_child(_operation)
 	buttons.add_child(_preview_button)
 	buttons.add_child(_apply_button)
+	buttons.add_child(_review.status)
+	buttons.add_child(_preview_error)
 	right.add_child(buttons)
 
 	var lower := VBoxContainer.new()
@@ -175,6 +181,11 @@ func _on_catalog_received(payload: Dictionary) -> void:
 
 
 func _on_definition_received(payload: Dictionary) -> void:
+	if payload.get("loot_table_id") != _current_definition.get("loot_table_id"):
+		_clear_review()
+	else:
+		_review.invalidate()
+	_preview_error.hide()
 	_current_definition = payload
 	_id_edit.text = str(payload.get("loot_table_id", ""))
 	_display_name_edit.text = str(payload.get("display_name", ""))
@@ -183,21 +194,19 @@ func _on_definition_received(payload: Dictionary) -> void:
 	_state_label.text = "State: %s" % str(payload.get("publication_state", "Draft"))
 	_updated_label.text = "Updated: %s" % str(payload.get("updated_at_utc", "not saved"))
 	_render_ev(payload.get("expected_value", {}))
-	_support.clear_preview(_apply_button, _changes_container, _validation_container, "2. Apply changes")
 
 
 func _on_preview_received(payload: Dictionary) -> void:
-	var operation := str(payload.get("target_operation", "save_draft"))
+	var operation := str(_operation.get_selected_metadata())
+	var applicable := bool(payload.get("valid_for_draft", false))
+	if operation != "save_draft":
+		applicable = not _has_error(payload.get("messages", []))
+	if not _review.accept(payload, _snapshot(), applicable):
+		return
+	_apply_button.text = "Apply %s" % _support.operation_name(operation)
 	_support.render_changes(_changes_container, payload.get("changes", []))
 	_support.render_validation(_validation_container, payload.get("messages", []))
 	_render_ev(payload.get("expected_value", {}))
-	_support.accept_preview(
-		operation,
-		str(payload.get("preview_signature", "")),
-		bool(payload.get("valid_for_draft", false)) if operation == "save_draft" else not _has_error(payload.get("messages", [])),
-		_apply_button,
-		"Apply %s" % _support.operation_name(operation)
-	)
 
 
 func _on_mutation_completed(payload: Dictionary) -> void:
@@ -214,14 +223,18 @@ func _on_deleted(payload: Dictionary) -> void:
 func _on_request_failed(operation: String, message: String, errors: Array) -> void:
 	if not operation.begins_with("loot_table"):
 		return
-	_support.clear_container(_validation_container)
-	_support.add_wrapped_label(_validation_container, message)
-	_support.render_validation(_validation_container, errors)
+	if operation == AuthoringHostClient.OP_LOOT_TABLE_PREVIEW and not _review.fail():
+		return
+	_preview_error.text = message
+	for error in errors:
+		_preview_error.text += "\n" + str(error.get("message", ""))
+	_preview_error.show()
 
 
 func _on_catalog_selected(index: int) -> void:
 	var id := str(_catalog_list.get_item_metadata(index))
 	if not id.is_empty():
+		_review.invalidate()
 		_client.load_loot_table(id)
 
 
@@ -233,21 +246,44 @@ func _stage_new() -> void:
 	_groups_edit.text = JSON.stringify([], "\t")
 	_state_label.text = "State: Draft"
 	_updated_label.text = "Updated: not saved"
+	_clear_review()
+
+
+func _clear_review() -> void:
+	_review.clear_document()
+	_preview_error.hide()
+	_support.clear_container(_changes_container)
+	_support.clear_container(_validation_container)
 	_ev_label.text = "Expected value: not previewed"
-	_support.clear_preview(_apply_button, _changes_container, _validation_container, "2. Apply changes")
+
+
+func _snapshot() -> Dictionary:
+	return {
+		"id": _id_edit.text,
+		"version": _current_definition.get("updated_at_utc"),
+		"operation": _operation.get_selected_metadata(),
+		"display_name": _display_name_edit.text,
+		"description": _description_edit.text,
+		"groups": _groups_edit.text,
+	}
 
 
 func _preview(operation: String) -> void:
+	_preview_error.hide()
 	var id := _id_edit.text.strip_edges()
 	if id.is_empty():
-		_support.clear_container(_validation_container)
-		_support.add_wrapped_label(_validation_container, "Loot table id is required.")
+		_review.invalidate()
+		_preview_error.text = "Loot table id is required."
+		_preview_error.show()
 		return
-	var parsed: Variant = JSON.parse_string(_groups_edit.text)
-	if parsed is not Array:
-		_support.clear_container(_validation_container)
-		_support.add_wrapped_label(_validation_container, "Groups JSON must be an array.")
+	var json := JSON.new()
+	if json.parse(_groups_edit.text) != OK or json.data is not Array:
+		_review.invalidate()
+		_preview_error.text = "Groups JSON must be a valid array."
+		_preview_error.show()
 		return
+	var parsed: Array = json.data
+	_review.begin(_snapshot())
 	_client.preview_loot_table(id, {
 		"display_name": _display_name_edit.text,
 		"description": _description_edit.text,
@@ -259,9 +295,9 @@ func _preview(operation: String) -> void:
 
 func _apply_preview() -> void:
 	var id := _id_edit.text.strip_edges()
-	var operation := _support.preview_operation
-	var signature := _support.preview_signature
-	if not _support.can_apply(operation, signature):
+	var operation := str(_operation.get_selected_metadata())
+	var signature := _review.take_signature(_snapshot())
+	if signature.is_empty():
 		return
 	match operation:
 		"save_draft":

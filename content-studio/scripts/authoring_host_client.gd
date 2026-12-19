@@ -166,6 +166,8 @@ const CONNECTION_OPERATIONS := [
 
 var _transport: AuthoringHttpTransport
 var _startup_operations: Array = []
+var _preview_requests: Dictionary = {}
+var _preview_sequence := 0
 
 func _ready() -> void:
 	_transport = TRANSPORT_SCRIPT.new() as AuthoringHttpTransport
@@ -495,9 +497,31 @@ func _request(
 	method: int = HTTPClient.METHOD_GET,
 	payload: Dictionary = {}
 ) -> void:
+	# The transport returns this local operation key unchanged. Never send it
+	# in the host payload or infer request identity from the response signature.
+	if operation in [OP_LOOT_TABLE_PREVIEW, OP_QUEST_PREVIEW]:
+		_preview_sequence += 1
+		var request_key := "%s:%d" % [operation, _preview_sequence]
+		_preview_requests[operation] = request_key
+		_transport.request(request_key, path, method, payload)
+		return
 	_transport.request(operation, path, method, payload)
 
+
+func _completed_operation(operation: String) -> String:
+	var name := operation.get_slice(":", 0)
+	if name not in [OP_LOOT_TABLE_PREVIEW, OP_QUEST_PREVIEW]:
+		return operation
+	if _preview_requests.get(name) != operation:
+		return ""
+	_preview_requests.erase(name)
+	return name
+
+
 func _on_request_succeeded(operation: String, data: Dictionary) -> void:
+	operation = _completed_operation(operation)
+	if operation.is_empty():
+		return
 	match operation:
 		OP_HANDSHAKE:
 			if str(data.get("api_version", "")) != AuthoringHttpTransport.API_VERSION:
@@ -662,6 +686,9 @@ func _on_request_succeeded(operation: String, data: Dictionary) -> void:
 			_on_request_failed(operation, "Unexpected request completion.", [])
 
 func _on_request_failed(operation: String, message: String, errors: Array) -> void:
+	operation = _completed_operation(operation)
+	if operation.is_empty():
+		return
 	if operation in CONNECTION_OPERATIONS:
 		connection_state_changed.emit("disconnected", message)
 	request_failed.emit(operation, message, errors)

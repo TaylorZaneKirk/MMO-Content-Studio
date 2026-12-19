@@ -9,7 +9,7 @@ const CATALOG_PANE_TOGGLE := preload("res://scripts/catalog_pane_toggle.gd")
 
 var _quests: Array = []
 var _current_quest: Dictionary = {}
-var _preview_signature := ""
+var _review := preload("res://scripts/authoring_preview.gd").new()
 
 var _search: LineEdit
 var _list: VBoxContainer
@@ -117,6 +117,8 @@ func _build_ui() -> void:
 	_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_status.text = "Select or create a quest."
 	actions.add_child(_status)
+	_review.setup(_apply_button, _operation, [_quest_id, _display_name, _steps, _transitions])
+	actions.add_child(_review.status)
 	_diagnostics = RichTextLabel.new()
 	_diagnostics.custom_minimum_size = Vector2(0, 120)
 	_diagnostics.fit_content = false
@@ -130,8 +132,11 @@ func _on_quest_catalog_received(payload: Dictionary) -> void:
 
 
 func _on_quest_definition_received(payload: Dictionary) -> void:
+	if payload.get("quest_id") != _current_quest.get("quest_id"):
+		_clear_review()
+	else:
+		_review.invalidate()
 	_current_quest = payload.duplicate(true)
-	_preview_signature = ""
 	_quest_id.text = str(payload.get("quest_id", ""))
 	_quest_id.editable = false
 	_display_name.text = str(payload.get("display_name", ""))
@@ -144,15 +149,15 @@ func _on_quest_definition_received(payload: Dictionary) -> void:
 
 
 func _on_quest_preview_received(payload: Dictionary) -> void:
-	_preview_signature = str(payload.get("preview_signature", ""))
-	var messages := payload.get("messages", []) as Array
-	_apply_button.disabled = not bool(payload.get("valid_for_draft", false)) and _selected_operation() == "save_draft"
+	var applicable := bool(payload.get("valid_for_draft", false))
 	if _selected_operation() == "publish":
-		_apply_button.disabled = not bool(payload.get("valid_for_publication", false))
+		applicable = bool(payload.get("valid_for_publication", false))
 	elif _selected_operation() in ["disable", "delete"]:
-		_apply_button.disabled = _has_errors(messages)
+		applicable = not _has_errors(payload.get("messages", []))
+	if not _review.accept(payload, _snapshot(), applicable):
+		return
 	_render_diagnostics(payload)
-	_status.text = "Preview ready."
+	_status.text = ""
 
 
 func _on_quest_mutation_completed(payload: Dictionary) -> void:
@@ -164,7 +169,7 @@ func _on_quest_mutation_completed(payload: Dictionary) -> void:
 
 func _on_quest_delete_completed(payload: Dictionary) -> void:
 	_current_quest = {}
-	_preview_signature = ""
+	_clear_review()
 	_set_editable(false)
 	_client.load_quests(_search.text)
 	_status.text = "Deleted %s." % str(payload.get("deleted_id", "quest"))
@@ -173,8 +178,9 @@ func _on_quest_delete_completed(payload: Dictionary) -> void:
 func _on_request_failed(operation: String, message: String, errors: Array) -> void:
 	if not operation.begins_with("quest"):
 		return
-	_status.text = message
-	_diagnostics.text = "\n".join(errors.map(func(error: Variant) -> String:
+	if operation == AuthoringHostClient.OP_QUEST_PREVIEW and not _review.fail():
+		return
+	_status.text = message + "\n" + "\n".join(errors.map(func(error: Variant) -> String:
 		var item := error as Dictionary
 		return "%s: %s" % [item.get("code", "error"), item.get("message", "")]
 	))
@@ -182,7 +188,7 @@ func _on_request_failed(operation: String, message: String, errors: Array) -> vo
 
 func _start_new() -> void:
 	_current_quest = {}
-	_preview_signature = ""
+	_clear_review()
 	_quest_id.text = ""
 	_quest_id.editable = true
 	_display_name.text = ""
@@ -194,17 +200,38 @@ func _start_new() -> void:
 	_status.text = "Creating a new quest draft."
 
 
+func _clear_review() -> void:
+	_review.clear_document()
+	_diagnostics.text = ""
+
+
+func _snapshot() -> Dictionary:
+	return {
+		"id": _quest_id.text,
+		"version": _current_quest.get("updated_at_utc"),
+		"operation": _selected_operation(),
+		"display_name": _display_name.text,
+		"steps": _steps.text,
+		"transitions": _transitions.text,
+	}
+
+
 func _preview() -> void:
 	var quest_id := _quest_id.text.strip_edges()
 	if quest_id.is_empty():
+		_review.invalidate()
 		_status.text = "Enter a stable quest ID."
 		return
-	_apply_button.disabled = true
-	_client.preview_quest(quest_id, _build_payload(_selected_operation(), false))
-	_status.text = "Validating..."
+	_review.begin(_snapshot())
+	_status.text = ""
+	_client.preview_quest(quest_id, _build_payload(_selected_operation()))
 
 
 func _apply() -> void:
+	var _preview_signature := _review.take_signature(_snapshot())
+	if _preview_signature.is_empty():
+		return
+	_status.text = "Applying..."
 	var quest_id := _quest_id.text.strip_edges()
 	var expected: Variant = _current_quest.get("updated_at_utc", null)
 	match _selected_operation():
@@ -215,8 +242,7 @@ func _apply() -> void:
 		"delete":
 			_client.delete_quest(quest_id, expected, _preview_signature)
 		_:
-			_client.save_quest_draft(quest_id, _build_payload("save_draft", true))
-	_status.text = "Applying..."
+			_client.save_quest_draft(quest_id, _build_payload("save_draft", _preview_signature))
 
 
 func _delete() -> void:
@@ -224,7 +250,7 @@ func _delete() -> void:
 	_preview()
 
 
-func _build_payload(target_operation: String, include_signature: bool) -> Dictionary:
+func _build_payload(target_operation: String, signature: String = "") -> Dictionary:
 	var payload := {
 		"display_name": _display_name.text.strip_edges(),
 		"schema_version": 1,
@@ -232,8 +258,8 @@ func _build_payload(target_operation: String, include_signature: bool) -> Dictio
 		"transitions": _parse_transitions(),
 		"expected_updated_at_utc": _current_quest.get("updated_at_utc", null),
 	}
-	if include_signature:
-		payload["preview_signature"] = _preview_signature
+	if not signature.is_empty():
+		payload["preview_signature"] = signature
 	else:
 		payload["target_operation"] = target_operation
 	return payload
@@ -266,6 +292,11 @@ func _parse_transitions() -> Array:
 	return items
 
 
+func _load_quest(id: String) -> void:
+	_review.invalidate()
+	_client.load_quest(id)
+
+
 func _render_list() -> void:
 	for child in _list.get_children():
 		_list.remove_child(child)
@@ -277,7 +308,7 @@ func _render_list() -> void:
 		button.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		button.clip_text = true
 		button.custom_minimum_size.y = 60
-		button.pressed.connect(_client.load_quest.bind(str(quest.get("quest_id", ""))))
+		button.pressed.connect(_load_quest.bind(str(quest.get("quest_id", ""))))
 		_list.add_child(button)
 
 
