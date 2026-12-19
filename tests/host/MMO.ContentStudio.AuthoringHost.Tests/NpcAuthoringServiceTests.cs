@@ -426,11 +426,68 @@ public sealed class NpcAuthoringServiceTests : IDisposable
         Assert.Contains(preview.Value.Messages, message => message.Code == "npc_reference_check_incomplete");
     }
 
+    [Theory]
+    [InlineData("disable", "Published")]
+    [InlineData("delete", "Disabled")]
+    public async Task MalformedTiledReferencesBlockMutationEvenAfterCleanPreview(string operation, string state)
+    {
+        var repository = new InMemoryNpcRepository();
+        repository.Put(Record(NpcId, "Test NPC", state));
+        repository.ReferenceSummaries[NpcId] = new NpcReferenceSummaryRecord(NpcId, 0, [], true);
+        Directory.CreateDirectory(Path.Combine(_root, "prototype", "shared", "maps", "generated"));
+        WriteTiledJsonNpcReference("other.tmj", "other", NpcId, "", "Unrelated");
+        WriteTiledXmlNpcReference("other.tmx", "other", NpcId, "", "Unrelated");
+        WriteTiledJsonNpcReference("different.tmj", "different", "other_npc", "");
+        WriteTiledXmlNpcReference("different.tmx", "different", "other_npc", "");
+        var service = CreateService(repository);
+        var original = repository.Records[NpcId];
+        var expected = original.UpdatedAtUtc;
+        var request = ToPreviewRequest(ValidSaveRequest(expected), operation);
+        var token = TestContext.Current.CancellationToken;
+        var clean = await service.PreviewAsync(NpcId, request, token);
+        AssertSucceeded(clean);
+        Assert.True(clean.Value!.ReferenceSummary.ReferenceCheckComplete);
+        Assert.Empty(clean.Value.ReferenceSummary.ReferenceSources);
+
+        WriteTiledJsonNpcReference("bad.tmj", "broken", NpcId, "");
+        WriteTiledXmlNpcReference("bad.tmx", "broken", NpcId, "");
+        var preview = await service.PreviewAsync(NpcId, request, token);
+        AssertSucceeded(preview);
+        var summary = preview.Value!.ReferenceSummary;
+        Assert.False(summary.ReferenceCheckComplete);
+        Assert.Equal(0, summary.KnownReferenceCount);
+        Assert.Equal(2, summary.ReferenceSources.Count);
+        foreach (var file in new[] { "bad.tmj", "bad.tmx" })
+        {
+            Assert.Contains(summary.ReferenceSources, source =>
+                source.Contains($"{file}: NPC Spawns object 1 'broken'") && source.Contains("NpcSpawn"));
+        }
+
+        var errors = operation == "disable"
+            ? (await service.DisableAsync(NpcId, new NpcPublicationRequest(expected, clean.Value.PreviewSignature), token)).Errors
+            : (await service.DeleteAsync(NpcId, new NpcDeleteRequest(expected, clean.Value.PreviewSignature), token)).Errors;
+        Assert.Contains(errors, error => error.Code == "npc_reference_check_incomplete" &&
+            error.Severity == ValidationSeverity.Error);
+        Assert.Equal(original, repository.Records[NpcId]);
+
+        WriteTiledJsonNpcReference("valid.tmj", "farmer", NpcId);
+        WriteTiledXmlNpcReference("valid.tmx", "farmer", NpcId);
+        var mixed = await service.PreviewAsync(NpcId, request, token);
+        AssertSucceeded(mixed);
+        Assert.Equal(2, mixed.Value!.ReferenceSummary.KnownReferenceCount);
+        Assert.False(mixed.Value.ReferenceSummary.ReferenceCheckComplete);
+        Assert.Contains(mixed.Value.Messages, message => message.Code == $"npc_{operation}_blocked_by_reference");
+        Assert.Contains(mixed.Value.Messages, message => message.Code == "npc_reference_check_incomplete");
+    }
+
     [Fact]
     public async Task DeleteRequiresDisabledAndThenRemovesAggregate()
     {
         var repository = new InMemoryNpcRepository();
         repository.Put(Record(NpcId, "Test NPC", "Draft"));
+        repository.ReferenceSummaries[NpcId] = new NpcReferenceSummaryRecord(NpcId, 0, [], true);
+        Directory.CreateDirectory(Path.Combine(_root, "prototype", "shared", "maps", "generated"));
+        Directory.CreateDirectory(Path.Combine(_root, "prototype", "shared", "maps", "tiled"));
         var service = CreateService(repository);
         var expected = repository.Records[NpcId].UpdatedAtUtc;
 
@@ -658,7 +715,8 @@ public sealed class NpcAuthoringServiceTests : IDisposable
             """);
     }
 
-    private void WriteTiledJsonNpcReference(string relativePath, string spawnName, string npcDefinitionId)
+    private void WriteTiledJsonNpcReference(string relativePath, string spawnName, string npcDefinitionId,
+        string objectType = "NpcSpawn", string layerName = "NPC Spawns")
     {
         var path = Path.Combine(_root, "prototype", "shared", "maps", "tiled", relativePath);
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
@@ -668,11 +726,16 @@ public sealed class NpcAuthoringServiceTests : IDisposable
             {
               "layers": [
                 {
-                  "name": "NPC Spawns",
+                  "name": "{{layerName}}",
+                  "type": "objectgroup",
                   "objects": [
                     {
                       "name": "{{spawnName}}",
-                      "type": "NpcSpawn",
+                      "id": 1,
+                      "type": "{{objectType}}",
+                      "point": true,
+                      "x": 32,
+                      "y": 64,
                       "properties": [
                         {
                           "name": "npc_definition_id",
@@ -688,7 +751,8 @@ public sealed class NpcAuthoringServiceTests : IDisposable
             """);
     }
 
-    private void WriteTiledXmlNpcReference(string relativePath, string spawnName, string npcDefinitionId)
+    private void WriteTiledXmlNpcReference(string relativePath, string spawnName, string npcDefinitionId,
+        string objectType = "NpcSpawn", string layerName = "NPC Spawns")
     {
         var path = Path.Combine(_root, "prototype", "shared", "maps", "tiled", relativePath);
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
@@ -697,11 +761,12 @@ public sealed class NpcAuthoringServiceTests : IDisposable
             $$"""
             <?xml version="1.0" encoding="UTF-8"?>
             <map>
-              <objectgroup name="NPC Spawns">
-                <object id="1" name="{{spawnName}}" type="NpcSpawn">
+              <objectgroup name="{{layerName}}">
+                <object id="1" name="{{spawnName}}" type="{{objectType}}" x="32" y="64">
                   <properties>
                     <property name="npc_definition_id" type="string" value="{{npcDefinitionId}}" />
                   </properties>
+                  <point/>
                 </object>
               </objectgroup>
             </map>

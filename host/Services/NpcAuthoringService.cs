@@ -291,9 +291,11 @@ public sealed class NpcAuthoringService
             }
 
             var references = await LoadReferenceSummaryAsync(stableId, cancellationToken);
-            if (references.KnownReferenceCount > 0)
+            var messages = new List<ApiError>();
+            AddReferenceDiagnostics(messages, "delete", references);
+            if (messages.Count > 0)
             {
-                return AuthoringOperationResult<NpcDeleteResponse>.Failure(DeleteBlockedByReference(stableId, references));
+                return AuthoringOperationResult<NpcDeleteResponse>.Failure(messages);
             }
 
             await _repository.DeleteAsync(stableId, request.ExpectedUpdatedAtUtc, cancellationToken);
@@ -303,8 +305,6 @@ public sealed class NpcAuthoringService
                 return ReloadVerificationFailure<NpcDeleteResponse>(stableId);
             }
 
-            var messages = new List<ApiError>();
-            AddReferenceDiagnostics(messages, "delete", references);
             return AuthoringOperationResult<NpcDeleteResponse>.Success(
                 new NpcDeleteResponse("delete", stableId, messages));
         }
@@ -769,7 +769,6 @@ public sealed class NpcAuthoringService
             messages.Add(operation == "disable"
                 ? DisableBlockedByReference(references.NpcDefinitionId, references)
                 : DeleteBlockedByReference(references.NpcDefinitionId, references));
-            return;
         }
 
         if (!references.ReferenceCheckComplete)
@@ -777,7 +776,7 @@ public sealed class NpcAuthoringService
             messages.Add(new ApiError(
                 "npc_reference_check_incomplete",
                 $"Known NPC spawn references could not be checked completely. Unavailable sources: {string.Join(", ", references.ReferenceSources.Where(source => source.StartsWith("unavailable:", StringComparison.Ordinal)).DefaultIfEmpty("unknown"))}.",
-                ValidationSeverity.Warning,
+                ValidationSeverity.Error,
                 "npc_definition_id"));
         }
     }
@@ -882,35 +881,42 @@ public sealed class NpcAuthoringService
         try
         {
             using var document = JsonDocument.Parse(File.ReadAllText(sourcePath));
-            if (!document.RootElement.TryGetProperty("layers", out var layers) ||
-                layers.ValueKind != JsonValueKind.Array)
+            var source = RelativeTo(prototypeRoot, sourcePath);
+            foreach (var layer in document.RootElement.GetProperty("layers").EnumerateArray())
             {
-                return;
-            }
-
-            foreach (var layer in layers.EnumerateArray())
-            {
-                if (!string.Equals(TryGetString(layer, "name"), "NPC Spawns", StringComparison.Ordinal) ||
-                    !layer.TryGetProperty("objects", out var objects) ||
-                    objects.ValueKind != JsonValueKind.Array)
+                if (TryGetString(layer, "name") != "NPC Spawns")
                 {
                     continue;
                 }
 
-                foreach (var npcObject in objects.EnumerateArray())
+                var names = new HashSet<string>(StringComparer.Ordinal);
+                foreach (var npcObject in layer.GetProperty("objects").EnumerateArray())
                 {
-                    var properties = ReadTiledJsonProperties(npcObject);
-                    if (!properties.TryGetValue("npc_definition_id", out var definitionId) ||
-                        !string.Equals(definitionId, npcDefinitionId, StringComparison.Ordinal))
+                    if (!npcObject.TryGetProperty("properties", out var properties))
                     {
                         continue;
                     }
 
-                    knownSources.Add($"tiled:{RelativeTo(prototypeRoot, sourcePath)}:{TryGetString(npcObject, "name")}");
+                    var values = new Dictionary<string, string?>(StringComparer.Ordinal);
+                    foreach (var property in properties.EnumerateArray())
+                    {
+                        var isString = !property.TryGetProperty("type", out _) || TryGetString(property, "type") == "string";
+                        values[TryGetString(property, "name")] = isString ? TryGetString(property, "value") : null;
+                    }
+
+                    var placement = new TiledPlacement(
+                        npcObject.TryGetProperty("id", out var id) ? id.ToString() : null,
+                        TryGetString(npcObject, "name"),
+                        TryGetString(npcObject, "type"),
+                        TryGetString(layer, "type") == "objectgroup",
+                        npcObject.TryGetProperty("point", out var point) && point.ValueKind == JsonValueKind.True,
+                        HasCoordinate(npcObject, "x") && HasCoordinate(npcObject, "y"),
+                        values);
+                    AddTiledReference(source, npcDefinitionId, knownSources, unavailableSources, names, placement);
                 }
             }
         }
-        catch (Exception exception) when (exception is IOException or JsonException or UnauthorizedAccessException)
+        catch (Exception exception) when (exception is IOException or JsonException or UnauthorizedAccessException or InvalidOperationException or KeyNotFoundException)
         {
             unavailableSources.Add($"unavailable:tiled:{RelativeTo(prototypeRoot, sourcePath)}");
         }
@@ -926,31 +932,35 @@ public sealed class NpcAuthoringService
         try
         {
             var document = XDocument.Load(sourcePath);
-            foreach (var layer in document.Root?.Elements("objectgroup") ?? Enumerable.Empty<XElement>())
+            var source = RelativeTo(prototypeRoot, sourcePath);
+            foreach (var layer in document.Root!.Elements("objectgroup"))
             {
-                if (!string.Equals((string?)layer.Attribute("name"), "NPC Spawns", StringComparison.Ordinal))
+                if ((string?)layer.Attribute("name") != "NPC Spawns")
                 {
                     continue;
                 }
 
+                var names = new HashSet<string>(StringComparer.Ordinal);
                 foreach (var npcObject in layer.Elements("object"))
                 {
-                    if (!string.Equals((string?)npcObject.Attribute("type"), "NpcSpawn", StringComparison.Ordinal))
+                    var values = new Dictionary<string, string?>(StringComparer.Ordinal);
+                    foreach (var property in npcObject.Elements("properties").Elements("property"))
                     {
-                        continue;
+                        var type = (string?)property.Attribute("type");
+                        values[(string?)property.Attribute("name") ?? ""] = type is null or "string"
+                            ? (string?)property.Attribute("value") ?? property.Value
+                            : null;
                     }
 
-                    var definitionId = npcObject.Element("properties")
-                        ?.Elements("property")
-                        .FirstOrDefault(property => string.Equals((string?)property.Attribute("name"), "npc_definition_id", StringComparison.Ordinal))
-                        ?.Attribute("value")
-                        ?.Value;
-                    if (!string.Equals(definitionId, npcDefinitionId, StringComparison.Ordinal))
-                    {
-                        continue;
-                    }
-
-                    knownSources.Add($"tiled:{RelativeTo(prototypeRoot, sourcePath)}:{(string?)npcObject.Attribute("name")}");
+                    var placement = new TiledPlacement(
+                        (string?)npcObject.Attribute("id"),
+                        (string?)npcObject.Attribute("name"),
+                        (string?)npcObject.Attribute("type"),
+                        true,
+                        npcObject.Element("point") is not null,
+                        HasCoordinate(npcObject, "x") && HasCoordinate(npcObject, "y"),
+                        values);
+                    AddTiledReference(source, npcDefinitionId, knownSources, unavailableSources, names, placement);
                 }
             }
         }
@@ -960,30 +970,93 @@ public sealed class NpcAuthoringService
         }
     }
 
-    private static Dictionary<string, string> ReadTiledJsonProperties(JsonElement tiledObject)
+    private sealed record TiledPlacement(
+        string? Id,
+        string? Name,
+        string? Type,
+        bool ObjectLayer,
+        bool Point,
+        bool HasCoordinates,
+        Dictionary<string, string?> Properties);
+
+    private static bool HasCoordinate(JsonElement element, string axis) =>
+        element.TryGetProperty(axis, out var value) && value.ValueKind == JsonValueKind.Number &&
+        value.TryGetDouble(out var coordinate) && double.IsFinite(coordinate) && coordinate >= 0;
+
+    private static bool HasCoordinate(XElement element, string axis) =>
+        double.TryParse((string?)element.Attribute(axis), System.Globalization.NumberStyles.Float,
+            System.Globalization.CultureInfo.InvariantCulture, out var coordinate) &&
+        double.IsFinite(coordinate) && coordinate >= 0;
+
+    // Match the importer's placement shape. Catalog resolution and region bounds belong to import.
+    private static void AddTiledReference(
+        string source,
+        string npcDefinitionId,
+        ISet<string> knownSources,
+        ISet<string> unavailableSources,
+        ISet<string> names,
+        TiledPlacement placement)
     {
-        var properties = new Dictionary<string, string>(StringComparer.Ordinal);
-        if (!tiledObject.TryGetProperty("properties", out var propertiesElement) ||
-            propertiesElement.ValueKind != JsonValueKind.Array)
+        if (!placement.Properties.TryGetValue("npc_definition_id", out var definitionId))
         {
-            return properties;
+            return;
         }
 
-        foreach (var property in propertiesElement.EnumerateArray())
+        var name = placement.Name;
+        var duplicate = !string.IsNullOrWhiteSpace(name) && !names.Add(name);
+        if (!string.IsNullOrWhiteSpace(definitionId) && definitionId != npcDefinitionId)
         {
-            var name = TryGetString(property, "name");
-            if (string.IsNullOrWhiteSpace(name) ||
-                !property.TryGetProperty("value", out var valueElement))
-            {
-                continue;
-            }
-
-            properties[name] = valueElement.ValueKind == JsonValueKind.String
-                ? valueElement.GetString() ?? string.Empty
-                : valueElement.ToString();
+            return;
         }
 
-        return properties;
+        var stale = placement.Properties.Keys.FirstOrDefault(key => key is
+            "default_dialogue_id" or "default_interaction" or "dialogue_greeting" or "dialogue_id" or
+            "display_name" or "footprint_height_tiles" or "footprint_width_tiles" or "idle_chance" or
+            "interaction_enabled" or "interaction_range_tiles" or "movement_behavior" or "source_height" or
+            "source_width" or "texture_path" or "tick_interval_ms" or "visual_anchor_offset_x" or
+            "visual_anchor_offset_y" or "visual_render_scale" or "visual_texture_path" or "wander_radius" or
+            "wander_radius_tiles");
+        string? error = null;
+        if (!placement.ObjectLayer)
+        {
+            error = "Make NPC Spawns an object layer";
+        }
+        else if (placement.Type != "NpcSpawn")
+        {
+            error = $"Set the object type to NpcSpawn (found '{placement.Type}')";
+        }
+        else if (!placement.Point)
+        {
+            error = "Use a Tiled point object for this NpcSpawn";
+        }
+        else if (!placement.HasCoordinates)
+        {
+            error = "Set non-negative numeric x and y coordinates";
+        }
+        else if (string.IsNullOrWhiteSpace(name))
+        {
+            error = "Set a stable NPC spawn name";
+        }
+        else if (duplicate)
+        {
+            error = "Use a unique NPC spawn name";
+        }
+        else if (string.IsNullOrWhiteSpace(definitionId))
+        {
+            error = "Set npc_definition_id to a non-empty string";
+        }
+        else if (stale is not null)
+        {
+            error = $"Move '{stale}' to the NPC definition";
+        }
+
+        if (error is not null)
+        {
+            unavailableSources.Add($"unavailable:tiled:{source}: NPC Spawns object {placement.Id ?? "(no id)"} '{name}': {error}.");
+            return;
+        }
+
+        knownSources.Add($"tiled:{source}:{name}");
     }
 
     private static bool ReferenceMatches(JsonElement spawn, string npcDefinitionId)
