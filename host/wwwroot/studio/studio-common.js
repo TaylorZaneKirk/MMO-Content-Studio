@@ -78,3 +78,29 @@ export function createAssetChoice(asset, onSelect, { pending = false, showPath =
     choice.addEventListener('click', onSelect);
     return choice;
 }
+
+// Saved Mob roots and Loot Table saves/previews share the same host report.
+export function appendLootReport(host, report, element) {
+    if (!report) { host.append(element('p', 'Expected value unavailable.')); return; }
+    host.append(element('p', report.valid ? 'Host calculation is valid for this snapshot.' : 'Calculation is invalid; resolve the diagnostics before interpreting these values.', report.valid ? 'muted' : 'message Error'));
+    for (const message of report.diagnostics || []) host.append(element('div', `${message.code}: ${message.message}`, `message ${message.severity}`));
+    if (!report.valid) return;
+    const empty = report.no_drop_probability_if_key_blocked
+        ? `Conditional · ${report.no_drop_probability.display} if key eligible, ${report.no_drop_probability_if_key_blocked.display} if blocked`
+        : report.no_drop_probability.display;
+    host.append(element('p', `Total reference value: ${report.total_reference_value.display} · Chance of no items: ${empty}`));
+    host.append(element('p', `Currency injection configured: ${report.currency_injection_configured ? 'yes' : 'no'}. Drop chance means at least once per kill. Quantity is the positive total when dropped.`, 'muted'));
+    function drop(row) {
+        const chance = row.effective_probability?.display ?? 'Conditional — unavailable';
+        if (!row.item_id) return `Selection chance per kill ${chance}`;
+        const quantity = row.min_quantity === row.max_quantity ? row.min_quantity : `${row.min_quantity}–${row.max_quantity}`;
+        return `Drop chance ${chance} · Quantity ${quantity}`;
+    }
+    function reportSection(title, rows, describe) {
+        const details = element('details'); details.append(element('summary', `${title} (${rows.length})`));
+        for (const row of rows) details.append(element('p', describe(row), 'change')); host.append(details);
+    }
+    reportSection('Item totals', report.item_totals || [], row => `${row.display_name} (${row.item_id}) · ${drop(row)} · Expected value ${row.expected_reference_value.display} · Reference value ${row.reference_value}${row.zero_reference_value ? ' (zero reference value)' : ''}`);
+    reportSection('Section totals', report.section_totals || [], row => `${row.section_kind} · Expected value ${row.expected_reference_value.display}`);
+    reportSection('Path contributions', report.path_contributions || [], row => `${row.path} · ${row.section_kind} · ${row.display_name || row.item_id || 'Explicit no-drop'} · ${drop(row)} · Expected value ${row.expected_reference_value.display}`);
+}

@@ -1,6 +1,6 @@
 // One owner for Loot Table editing, ordered groups/outcomes, preview/apply and recovery.
 // The existing host service decides roll rules, references, exact EV and lifecycle transitions.
-import { createRequest, installNavigation } from './studio-common.js';
+import { createRequest, installNavigation, appendLootReport } from './studio-common.js';
 const $ = id => document.getElementById(id);
 const clone = value => structuredClone(value);
 const state = { session: {}, options: {}, definition: null, draft: null, base: null, id: '', version: null,
@@ -291,22 +291,10 @@ function renderPicker() {
     }
     if (!matches.length) $('reference-results').append(element('p', 'No matching references. Close and refresh to reload choices, or retain/enter a stable ID in the form.', 'muted'));
 }
-function exact(value) { return value ? `${value.numerator}/${value.denominator}` : 'Unavailable'; }
 function showExpectedValue(report, context) {
     const host = $('expected-value'); host.replaceChildren(); host.hidden = false; host.dataset.stale = 'false'; state.evRevision = state.editRevision;
     host.append(element('h3', `Expected value · ${context}`), element('p', 'This report is stale after edits. Preview again to calculate the current draft.', 'ev-stale'));
-    if (!report) { host.append(element('p', 'Expected value unavailable.')); return; }
-    host.append(element('p', report.valid ? 'Host calculation is valid for this snapshot.' : 'Calculation is invalid; resolve the diagnostics before interpreting these values.', report.valid ? 'muted' : 'message Error'));
-    host.append(element('p', `Total reference value: ${exact(report.total_reference_value)} · No-drop probability: ${exact(report.no_drop_probability)}`));
-    host.append(element('p', `Currency injection configured: ${report.currency_injection_configured ? 'yes' : 'no'}. Values are exact fractions; no client-side rounding.`, 'muted'));
-    for (const message of report.diagnostics || []) host.append(element('div', `${message.code}: ${message.message}`, `message ${message.severity}`));
-    function reportSection(title, rows, describe) {
-        const details = element('details'); details.append(element('summary', `${title} (${rows.length})`));
-        for (const row of rows) details.append(element('p', describe(row), 'change')); host.append(details);
-    }
-    reportSection('Item totals', report.item_totals || [], row => `${row.display_name} (${row.item_id}) · Quantity ${exact(row.expected_quantity)} · Probability ${exact(row.effective_probability)} · Expected value ${exact(row.expected_reference_value)} · Reference value ${row.reference_value}${row.zero_reference_value ? ' (zero reference value)' : ''}`);
-    reportSection('Section totals', report.section_totals || [], row => `${row.section_kind} · Expected value ${exact(row.expected_reference_value)}`);
-    reportSection('Path contributions', report.path_contributions || [], row => `${row.path} · ${row.section_kind} · ${row.display_name || row.item_id || 'No item'} · Quantity ${exact(row.expected_quantity)} · Probability ${exact(row.effective_probability)} · Expected value ${exact(row.expected_reference_value)}`);
+    appendLootReport(host, report, element);
 }
 function messages(entries) {
     $('review-messages').replaceChildren();

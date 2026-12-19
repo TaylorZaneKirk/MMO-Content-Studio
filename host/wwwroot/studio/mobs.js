@@ -1,6 +1,6 @@
 // One owner for Mob fields, appearance, diagnostics, preview/apply and recovery.
 // The existing host service decides eligibility, dependencies and lifecycle transitions.
-import { createRequest, installNavigation } from './studio-common.js';
+import { createRequest, installNavigation, appendLootReport } from './studio-common.js';
 import { ActorCalibrationEditor, drawActorPreview } from './actor-appearance.js';
 const $ = id => document.getElementById(id);
 const clone = value => structuredClone(value);
@@ -235,7 +235,16 @@ function showDiagnostics(value, saved=false){
     panel.append(element('p',`Derived combat level: ${value.derived_combat_level??'unavailable without a valid profile'}`));
     const diag=value.combat_level_diagnostics;
     if(diag){const rows=element('dl');for(const [key,v] of Object.entries(diag))rows.append(element('dt',key.replaceAll('_',' ')),element('dd',String(v)));panel.append(rows);}
-    if(saved&&value.root_loot_table_expected_value){const report=value.root_loot_table_expected_value;panel.append(element('h4','Saved root loot expected value'),element('p',`Reference value: ${report.total_reference_value.display} · No-drop probability: ${report.no_drop_probability.display}`));const detail=element('details');detail.append(element('summary','Complete exact loot report'),element('pre',JSON.stringify(report,null,2),'readonly'));panel.append(detail);}
+    if (saved && value.root_loot_table_id) {
+        // The saved Mob carries a root ID. Read its saved table through the
+        // same endpoint as Loot Tables. A new preview replaces this container.
+        const report = element('div', 'Loading saved loot report…');
+        panel.append(element('h4', `Saved root loot · ${value.root_loot_table_id}`), report);
+        request(`/loot-tables/${encodeURIComponent(value.root_loot_table_id)}`).then(table => {
+            report.replaceChildren();
+            appendLootReport(report, table.expected_value, element);
+        }).catch(error => { report.textContent = `Loot report unavailable: ${error.message}`; });
+    }
     panel.append(element('p','Derived values are calculated by the existing host. EnemySpawn reference checks remain deferred in the Mob service; publication/delete previews report its warnings.','muted'));
 }
 function staleDiagnostics(){

@@ -141,16 +141,19 @@ public sealed record LootExpectedValueReport(
     [property: JsonPropertyName("path_contributions")] IReadOnlyList<LootExpectedPathContribution> PathContributions,
     [property: JsonPropertyName("no_drop_probability")] LootExactValue NoDropProbability,
     [property: JsonPropertyName("currency_injection_configured")] bool CurrencyInjectionConfigured,
-    [property: JsonPropertyName("diagnostics")] IReadOnlyList<ApiError> Diagnostics);
+    [property: JsonPropertyName("diagnostics")] IReadOnlyList<ApiError> Diagnostics,
+    [property: JsonPropertyName("no_drop_probability_if_key_blocked")] LootExactValue? NoDropProbabilityIfKeyBlocked = null);
 
 public sealed record LootExpectedItemTotal(
     [property: JsonPropertyName("item_id")] string ItemId,
     [property: JsonPropertyName("display_name")] string DisplayName,
     [property: JsonPropertyName("expected_quantity")] LootExactValue ExpectedQuantity,
     [property: JsonPropertyName("expected_reference_value")] LootExactValue ExpectedReferenceValue,
-    [property: JsonPropertyName("effective_probability")] LootExactValue EffectiveProbability,
+    [property: JsonPropertyName("effective_probability")] LootExactValue? EffectiveProbability,
     [property: JsonPropertyName("reference_value")] long ReferenceValue,
-    [property: JsonPropertyName("zero_reference_value")] bool ZeroReferenceValue);
+    [property: JsonPropertyName("zero_reference_value")] bool ZeroReferenceValue,
+    [property: JsonPropertyName("min_quantity")] int MinQuantity,
+    [property: JsonPropertyName("max_quantity")] int MaxQuantity);
 
 public sealed record LootExpectedSectionTotal(
     [property: JsonPropertyName("section_kind")] string SectionKind,
@@ -163,7 +166,9 @@ public sealed record LootExpectedPathContribution(
     [property: JsonPropertyName("display_name")] string? DisplayName,
     [property: JsonPropertyName("expected_quantity")] LootExactValue ExpectedQuantity,
     [property: JsonPropertyName("expected_reference_value")] LootExactValue ExpectedReferenceValue,
-    [property: JsonPropertyName("effective_probability")] LootExactValue EffectiveProbability);
+    [property: JsonPropertyName("effective_probability")] LootExactValue? EffectiveProbability,
+    [property: JsonPropertyName("min_quantity")] int? MinQuantity,
+    [property: JsonPropertyName("max_quantity")] int? MaxQuantity);
 
 public sealed record LootExactValue(
     [property: JsonPropertyName("numerator")] string Numerator,

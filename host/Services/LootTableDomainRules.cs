@@ -245,6 +245,15 @@ public readonly record struct ExactRational
             return 0m;
         }
 
+        // Repeated rolls can exceed decimal's capacity even for a ratio below one.
+        // Keep the fraction exact. Only the legacy decimal projection loses precision.
+        if (Denominator > new BigInteger(decimal.MaxValue) || BigInteger.Abs(Numerator) > new BigInteger(decimal.MaxValue))
+        {
+            var whole = BigInteger.DivRem(Numerator, Denominator, out var remainder);
+            const decimal scale = 10000000000000000000000000000m;
+            return (decimal)whole + (decimal)(remainder * new BigInteger(scale) / Denominator) / scale;
+        }
+
         return (decimal)Numerator / (decimal)Denominator;
     }
 }

@@ -80,7 +80,10 @@ public sealed class LootTableExpectedValueCalculatorTests
             Item("ore", referenceValue: 3));
 
         AssertValid(report);
-        AssertExact("3", ItemTotal(report, "ore").ExpectedQuantity);
+        var ore = ItemTotal(report, "ore");
+        AssertExact("3", ore.ExpectedQuantity);
+        AssertExact("100%", Assert.IsType<LootExactValue>(ore.EffectiveProbability));
+        Assert.Equal((2, 4), (ore.MinQuantity, ore.MaxQuantity));
         AssertExact("9", report.TotalReferenceValue);
     }
 
@@ -102,7 +105,11 @@ public sealed class LootTableExpectedValueCalculatorTests
             Item("ore", referenceValue: 4));
 
         AssertValid(report);
-        AssertExact("3/2", ItemTotal(report, "ore").ExpectedQuantity);
+        var ore = ItemTotal(report, "ore");
+        AssertExact("3/2", ore.ExpectedQuantity);
+        AssertExact("87.5%", Assert.IsType<LootExactValue>(ore.EffectiveProbability));
+        Assert.Equal((1, 3), (ore.MinQuantity, ore.MaxQuantity));
+        AssertExact("1/8", report.NoDropProbability);
         AssertExact("6", report.TotalReferenceValue);
     }
 

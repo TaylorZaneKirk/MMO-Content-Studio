@@ -322,11 +322,27 @@ func _render_ev(value: Variant) -> void:
 		_ev_label.text = "Expected value: unavailable"
 		return
 	var ev := value as Dictionary
-	var total := ev.get("total_reference_value", {}) as Dictionary
-	_ev_label.text = "Expected value: %s reference units across %d item totals" % [
-		str(total.get("display", "0")),
-		(ev.get("item_totals", []) as Array).size() if ev.get("item_totals", []) is Array else 0,
-	]
+	var lines := PackedStringArray()
+	for message in ev.get("diagnostics", []):
+		lines.append(str(message.message))
+	if not ev.get("valid", false):
+		lines.append("Loot report unavailable")
+		_ev_label.text = "\n".join(lines)
+		return
+	lines.append("Expected reference value: %s" % ev.total_reference_value.display)
+	var no_drop := str(ev.no_drop_probability.display)
+	var blocked: Variant = ev.get("no_drop_probability_if_key_blocked")
+	if blocked is Dictionary:
+		no_drop = "Conditional · %s if key eligible, %s if blocked" % [no_drop, blocked.display]
+	lines.append("Chance of no items: %s" % no_drop)
+	for row in ev.item_totals:
+		var chance: Variant = row.get("effective_probability")
+		var quantity := str(int(row.min_quantity))
+		if row.min_quantity != row.max_quantity:
+			quantity += "–" + str(int(row.max_quantity))
+		lines.append("%s · Drop chance per kill %s · Quantity %s" % [
+			row.display_name, chance.display if chance is Dictionary else "Conditional — unavailable", quantity])
+	_ev_label.text = "\n".join(lines)
 
 
 func _has_error(messages: Variant) -> bool:
