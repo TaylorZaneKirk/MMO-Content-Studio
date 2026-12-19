@@ -70,10 +70,6 @@ func _build_ui() -> void:
 	_button(catalog, "Search / reload library", func(): _client.load_world_objects(_search.text))
 	_list = ItemList.new()
 	_list.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_list.add_theme_color_override("font_color", Color("e5edf5"))
-	_list.add_theme_stylebox_override("panel", STUDIO_THEME.box("101923", "354355"))
-	_list.add_theme_stylebox_override("selected", STUDIO_THEME.box("29443f", "66d9c1"))
-	_list.add_theme_stylebox_override("selected_focus", STUDIO_THEME.box("29443f", "66d9c1"))
 	_list.add_theme_constant_override("v_separation", 12)
 	catalog.add_child(_list)
 	_list.item_selected.connect(func(index: int):
