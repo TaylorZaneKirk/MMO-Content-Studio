@@ -35,13 +35,9 @@ public sealed class BlacksmithingAuthoringService(
         if (request.Draft is not null)
         {
             var before = existing is null ? default : JsonSerializer.SerializeToElement(existing.Draft);
-            foreach (var field in JsonSerializer.SerializeToElement(request.Draft).EnumerateObject())
-            {
-                JsonElement previous = default;
-                if (before.ValueKind == JsonValueKind.Object) before.TryGetProperty(field.Name, out previous);
-                if (previous.ValueKind == JsonValueKind.Undefined || previous.GetRawText() != field.Value.GetRawText())
-                    changes.Add(new(field.Name, previous.ValueKind == JsonValueKind.Undefined ? null : previous.Clone(), field.Value.Clone()));
-            }
+            var after = JsonSerializer.SerializeToElement(request.Draft);
+            foreach (var (field, previous, value) in PreviewChanges.CompareJsonFields(before, after))
+                changes.Add(new(field, previous, value));
         }
         var nextState = operation switch { "publish" => "Published", "disable" => "Disabled", "delete" => null, _ => "Draft" };
         if (existing?.PublicationState != nextState) changes.Add(new("publication_state", existing?.PublicationState, nextState));
