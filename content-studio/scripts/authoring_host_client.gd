@@ -196,9 +196,6 @@ func import_item_asset(source_file_path: String, target_file_name: String = "") 
 		"target_file_name": target_file_name,
 	})
 
-func load_items(search: String = "") -> void:
-	search_item_catalog(search)
-
 func load_item_options() -> void:
 	_request(OP_ITEM_OPTIONS, "/api/v1/items/options")
 
@@ -208,9 +205,6 @@ func search_item_catalog(search: String = "") -> void:
 		suffix = "?search=%s" % search.strip_edges().uri_encode()
 	_request(OP_ITEMS, "/api/v1/items%s" % suffix)
 
-func load_item(item_id: String) -> void:
-	load_item_definition(item_id)
-
 func load_item_definition(item_id: String) -> void:
 	_request(OP_ITEM, "/api/v1/items/%s" % item_id.uri_encode())
 
@@ -219,9 +213,6 @@ func preview_item(item_id: String, payload: Dictionary) -> void:
 
 func preview_item_operation(item_id: String, payload: Dictionary) -> void:
 	_request(OP_ITEM_PREVIEW, "/api/v1/items/%s/preview" % item_id.uri_encode(), HTTPClient.METHOD_POST, payload)
-
-func save_item_draft(item_id: String, payload: Dictionary) -> void:
-	save_complete_item_draft(item_id, payload)
 
 func save_complete_item_draft(item_id: String, payload: Dictionary) -> void:
 	_request(OP_ITEM_SAVE_DRAFT, "/api/v1/items/%s/draft" % item_id.uri_encode(), HTTPClient.METHOD_PUT, payload)
@@ -407,9 +398,6 @@ func delete_npc(npc_definition_id: String, expected_updated_at_utc: Variant, pre
 		"preview_signature": preview_signature,
 	})
 
-func load_dialogue_options() -> void:
-	_request(OP_DIALOGUE_OPTIONS, "/api/v1/dialogues/options")
-
 func load_dialogues(search: String = "") -> void:
 	var suffix := ""
 	if not search.strip_edges().is_empty():
@@ -445,9 +433,6 @@ func delete_dialogue(dialogue_definition_id: String, expected_updated_at_utc: Va
 		"expected_updated_at_utc": expected_updated_at_utc,
 		"preview_signature": preview_signature,
 	})
-
-func load_quest_options() -> void:
-	_request(OP_QUEST_OPTIONS, "/api/v1/quests/options")
 
 func load_quests(search: String = "") -> void:
 	var suffix := ""
