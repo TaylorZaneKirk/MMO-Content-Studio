@@ -4,6 +4,7 @@ using System.Text.Json;
 using MMO.ContentStudio.AuthoringHost.Contracts;
 using MMO.ContentStudio.AuthoringHost.Persistence;
 using Npgsql;
+using static MMO.ContentStudio.AuthoringHost.Services.PreviewChanges;
 
 namespace MMO.ContentStudio.AuthoringHost.Services;
 
@@ -883,18 +884,6 @@ public sealed class DialogueAuthoringService
             normalized.MetadataDescription,
             normalized.Notes
         };
-    }
-
-    private static void AddChange(
-        ICollection<AuthoringChange> changes,
-        string field,
-        string? before,
-        string? after)
-    {
-        if (!string.Equals(before, after, StringComparison.Ordinal))
-        {
-            changes.Add(new AuthoringChange(field, before, after));
-        }
     }
 
     private static string? NormalizePreviewOperation(string? value)

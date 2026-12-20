@@ -4,6 +4,7 @@ using System.Text.Json;
 using MMO.ContentStudio.AuthoringHost.Contracts;
 using MMO.ContentStudio.AuthoringHost.Persistence;
 using Npgsql;
+using static MMO.ContentStudio.AuthoringHost.Services.PreviewChanges;
 
 namespace MMO.ContentStudio.AuthoringHost.Services;
 
@@ -528,16 +529,6 @@ public sealed class LootTableAuthoringService
             expectedValue,
             record.UpdatedAtUtc);
 
-    private static LootTableDefinition ToDefinition(
-        string lootTableId,
-        NormalizedLootTableDraft draft,
-        string publicationState,
-        DateTimeOffset updatedAtUtc,
-        LootExpectedValueReport expectedValue) =>
-        ToDefinition(
-            ToTransientRecord(lootTableId, draft, publicationState, updatedAtUtc),
-            expectedValue);
-
     private static LootTableRecord ToTransientRecord(
         string lootTableId,
         NormalizedLootTableDraft draft,
@@ -635,18 +626,6 @@ public sealed class LootTableAuthoringService
         };
         AddChange(changes, "publication_state", existing?.PublicationState, targetState);
         return changes;
-    }
-
-    private static void AddChange(
-        ICollection<AuthoringChange> changes,
-        string field,
-        string? before,
-        string? after)
-    {
-        if (!string.Equals(before, after, StringComparison.Ordinal))
-        {
-            changes.Add(new AuthoringChange(field, before, after));
-        }
     }
 
     private static bool EquivalentDraft(LootTableRecord record, NormalizedLootTableDraft draft) =>

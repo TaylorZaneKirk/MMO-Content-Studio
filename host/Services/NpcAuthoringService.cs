@@ -5,6 +5,7 @@ using System.Xml.Linq;
 using MMO.ContentStudio.AuthoringHost.Contracts;
 using MMO.ContentStudio.AuthoringHost.Persistence;
 using Npgsql;
+using static MMO.ContentStudio.AuthoringHost.Services.PreviewChanges;
 
 namespace MMO.ContentStudio.AuthoringHost.Services;
 
@@ -1085,18 +1086,6 @@ public sealed class NpcAuthoringService
 
     private static NpcReferenceSummary ToReferenceSummary(NpcReferenceSummaryRecord record) =>
         new(record.KnownReferenceCount, record.ReferenceSources, record.ReferenceCheckComplete);
-
-    private static void AddChange(
-        ICollection<AuthoringChange> changes,
-        string field,
-        string? before,
-        string? after)
-    {
-        if (!string.Equals(before, after, StringComparison.Ordinal))
-        {
-            changes.Add(new AuthoringChange(field, before, after));
-        }
-    }
 
     private static object ToSignatureDraft(NpcDraft draft) => new
     {

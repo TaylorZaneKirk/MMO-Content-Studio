@@ -5,6 +5,7 @@ using System.Text.Json;
 using MMO.ContentStudio.AuthoringHost.Contracts;
 using MMO.ContentStudio.AuthoringHost.Persistence;
 using Npgsql;
+using static MMO.ContentStudio.AuthoringHost.Services.PreviewChanges;
 
 namespace MMO.ContentStudio.AuthoringHost.Services;
 
@@ -655,14 +656,6 @@ public sealed class UnifiedItemAuthoringService
         };
         AddChange(changes, "publication_state", before, after);
         return changes;
-    }
-
-    private static void AddChange(ICollection<AuthoringChange> changes, string field, string? before, string? after)
-    {
-        if (!string.Equals(before, after, StringComparison.Ordinal))
-        {
-            changes.Add(new AuthoringChange(field, before, after));
-        }
     }
 
     private static bool EquivalentDraft(UnifiedItemRecord record, NormalizedItemDraft draft) =>

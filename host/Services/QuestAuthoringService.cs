@@ -4,6 +4,7 @@ using System.Text.Json;
 using MMO.ContentStudio.AuthoringHost.Contracts;
 using MMO.ContentStudio.AuthoringHost.Persistence;
 using Npgsql;
+using static MMO.ContentStudio.AuthoringHost.Services.PreviewChanges;
 
 namespace MMO.ContentStudio.AuthoringHost.Services;
 
@@ -462,14 +463,6 @@ public sealed class QuestAuthoringService
         AddChange(changes, "steps", existing?.Steps.Count.ToString(), requested.Steps.Count.ToString());
         AddChange(changes, "transitions", existing?.Transitions.Count.ToString(), requested.Transitions.Count.ToString());
         return changes;
-    }
-
-    private static void AddChange(ICollection<AuthoringChange> changes, string field, string? before, string? after)
-    {
-        if (!string.Equals(before, after, StringComparison.Ordinal))
-        {
-            changes.Add(new AuthoringChange(field, before, after));
-        }
     }
 
     private static bool HasVersionConflict(QuestDefinitionRecord? existing, DateTimeOffset? expectedUpdatedAtUtc) =>
