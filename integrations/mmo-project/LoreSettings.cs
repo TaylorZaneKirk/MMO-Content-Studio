@@ -3,15 +3,14 @@ namespace MMO.Project.Lore;
 
 // The authored study document. Creature families use combat milestones; Flowers uses five harvest milestones. Specimens carry
 // independent eligibility, XP and point weights. Focus rules share this document.
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record LoreSettings
 {
-    [JsonPropertyName("study_duration_ms")] public int StudyDurationMs { get; init; } = 1800;
+    [JsonRequired, JsonPropertyName("study_duration_ms")] public int StudyDurationMs { get; init; }
     [JsonPropertyName("families")] public LoreFamily[] Families { get; init; } = [];
     [JsonPropertyName("specimens")] public LoreSpecimen[] Specimens { get; init; } = [];
     [JsonPropertyName("lectern_definition_id")] public string LecternDefinitionId { get; init; } = "study_lectern";
     [JsonPropertyName("station_xp_percent")] public int StationXpPercent { get; init; } = 125;
-    [JsonPropertyName("station_auto_ms")] public int StationAutoMs { get; init; } = 1800;
-    [JsonPropertyName("station_manual_ms")] public int StationManualMs { get; init; } = 600;
     [JsonPropertyName("focus_drain_ms")] public int FocusDrainMs { get; init; } = 12000;
     [JsonPropertyName("focus_reduction_percent")] public int FocusReductionPercent { get; init; } = 5;
     [JsonPropertyName("fishing_focus_level")] public int FishingFocusLevel { get; init; } = 5;
@@ -135,10 +134,10 @@ public sealed record LoreSettings
                 { FamilyId: "flowers", RequiredLevel: 1, BaseXp: 10, MasteryPoints: 1 } ||
                 (Specimens ?? []).Any(s => s is not null && s.FamilyId == "flowers" && s.ItemId != "inventory_484_flowers")))
             errors.Add("Flowers studies only inventory_484_flowers at Insight 1 for 10 XP and 1 point.");
-        if (StudyDurationMs != 1800) errors.Add("Inventory study remains 1800 milliseconds.");
+        if (StudyDurationMs != 1800) errors.Add("Inventory and lectern study require 1800 milliseconds per item.");
         if (LecternDefinitionId != "study_lectern") errors.Add("Insight requires study_lectern.");
-        if (StationXpPercent != 125 || StationAutoMs != 1800 || StationManualMs != 600)
-            errors.Add("Lectern study remains 125% XP, 1800 ms automatic and 600 ms manual.");
+        if (StationXpPercent != 125)
+            errors.Add("Lectern study remains 125% XP.");
         if (FocusDrainMs is < 1000 or > 60000 || FocusReductionPercent is < 1 or > 20 || Focuses.Any(f => f.Level is < 1 or > 99))
             errors.Add("Focus drain must be 1000–60000 ms, reduction 1–20 percent and levels 1–99.");
         if (GuardedMindLevel != 1 || GuardedMindDefencePercent != 5 || GuardedMindMinimumDefence != 1 ||
